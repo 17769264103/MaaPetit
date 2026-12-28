@@ -317,10 +317,49 @@ pub(super) fn delivery_client(
     })
 }
 
-pub(super) enum BoundedReadError {
+#[derive(Debug)]
+pub(crate) enum BoundedReadError {
     Timeout(Failure),
     Read(reqwest::Error),
     Oversized,
+}
+
+async fn read_bounded_inner(
+    response: &mut reqwest::Response,
+    max_bytes: usize,
+    deadline: Option<Deadline>,
+) -> Result<Vec<u8>, BoundedReadError> {
+    if response.content_length().is_some_and(|len| len > max_bytes as u64) {
+        return Err(BoundedReadError::Oversized);
+    }
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = match deadline {
+            Some(end) => before_deadline(end, response.chunk())
+                .await
+                .map_err(BoundedReadError::Timeout)?
+                .map_err(BoundedReadError::Read)?,
+            None => response.chunk().await.map_err(BoundedReadError::Read)?,
+        };
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+            return Err(BoundedReadError::Oversized);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Stream a response body up to `max_bytes` under an optional absolute deadline,
+/// bounding both declared Content-Length and chunked/decompressed streams.
+pub(crate) async fn read_bounded_optional(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+    deadline: Option<Deadline>,
+) -> Result<Vec<u8>, BoundedReadError> {
+    read_bounded_inner(&mut response, max_bytes, deadline).await
 }
 
 /// Stream a response body up to `max_bytes` under the caller's absolute deadline.
@@ -330,18 +369,7 @@ pub(super) async fn read_bounded(
     end: Deadline,
     max_bytes: usize,
 ) -> Result<Vec<u8>, BoundedReadError> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = before_deadline(end, response.chunk())
-        .await
-        .map_err(BoundedReadError::Timeout)?
-        .map_err(BoundedReadError::Read)?
-    {
-        if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-            return Err(BoundedReadError::Oversized);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    read_bounded_inner(response, max_bytes, Some(end)).await
 }
 
 #[cfg(test)]
