@@ -75,7 +75,7 @@ version = "2.7.1-maapetit.36"
 [package]
 name = "mxu"
 version.workspace = true
-description = "MaaPetit desktop client for Petit Planet automation, based on MXU"
+description = "学习(5612)"
 authors = ["MaaPetit contributors"]
 edition = "2021"
 

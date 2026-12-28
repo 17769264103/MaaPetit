@@ -54,7 +54,7 @@ Go to [GitHub Releases](https://github.com/architect9331/MaaPetit/releases) and 
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://github.com/architect9331/MaaPetit/releases)<br>[![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://github.com/architect9331/MaaPetit/releases) | Installer recommended (supports silent background updates); portable `.zip` runs `MaaPetit.exe` after full extraction into a normal folder |
+| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://github.com/architect9331/MaaPetit/releases)<br>[![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://github.com/architect9331/MaaPetit/releases) | Installer recommended (supports silent background updates); portable `.zip` runs `学习(5612).exe` after full extraction into a normal folder |
 | macOS | [![Apple Silicon DMG](https://img.shields.io/badge/Apple_Silicon-DMG-555555?logo=apple&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | Apple Silicon only (macOS 14+), drag the DMG app into Applications ([macOS Guide](docs/en-us/manual/macos.md)) |
 | Linux | [![Tar.gz x64](https://img.shields.io/badge/Tar.gz-x64-e95420?logo=linux&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | Portable archive; extract and run `./MaaPetit.sh` |
 

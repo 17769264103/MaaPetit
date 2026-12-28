@@ -26,6 +26,7 @@ from typing import Literal, NamedTuple
 from changelog_fragments import validate_fragments
 
 ROOT = Path(__file__).resolve().parents[1]
+DESKTOP_EXECUTABLE = "学习(5612).exe"
 _BUILD_DIR = str(ROOT / "build")
 if _BUILD_DIR not in sys.path:
     sys.path.append(_BUILD_DIR)
@@ -723,8 +724,8 @@ def build_installer(stage_dir: Path, version: str, output_exe: Path, *,
     if not re_version(version):
         raise ValueError("Invalid installer version")
     stage_dir = stage_dir.resolve()
-    if not (stage_dir / "MaaPetit.exe").is_file():
-        raise ValueError("Installer input must contain MaaPetit.exe at its root")
+    if not (stage_dir / DESKTOP_EXECUTABLE).is_file():
+        raise ValueError(f"Installer input must contain {DESKTOP_EXECUTABLE} at its root")
     app_project = resolve_installer_project(stage_dir, project)
     output_exe = output_exe.resolve()
     output_exe.parent.mkdir(parents=True, exist_ok=True)
@@ -763,10 +764,10 @@ def installer_from_input(input_path: Path, output: Path | None = None) -> Path:
                     if relative.is_absolute() or ".." in relative.parts or any(":" in p for p in relative.parts):
                         raise ValueError("Unsafe installer ZIP path")
                     archive.extract(entry, stage)
-            if not (stage / "MaaPetit.exe").is_file():
-                roots = [p.parent for p in stage.glob("*/MaaPetit.exe")]
+            if not (stage / DESKTOP_EXECUTABLE).is_file():
+                roots = [p.parent for p in stage.glob(f"*/{DESKTOP_EXECUTABLE}")]
                 if len(roots) != 1:
-                    raise ValueError("ZIP must contain one MaaPetit runtime")
+                    raise ValueError(f"ZIP must contain one {DESKTOP_EXECUTABLE} runtime")
                 stage = roots[0]
         else:
             raise ValueError("Installer --input must be a portable ZIP or runtime directory")
@@ -793,7 +794,7 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
     stage = ROOT / ".build/staging" / uuid.uuid4().hex
     try:
         stage = prepare(stage, verify=False)
-        shutil.copy2(executable, stage / "MaaPetit.exe")
+        shutil.copy2(executable, stage / DESKTOP_EXECUTABLE)
         shutil.copy2(executable.with_name("maapetitd.exe"), stage / "maapetitd.exe")
         if cached_licenses is not None:
             shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)

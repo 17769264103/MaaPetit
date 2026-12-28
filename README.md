@@ -54,7 +54,7 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 
 | 系统 | 下载 | 说明 |
 | --- | --- | --- |
-| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://github.com/architect9331/MaaPetit/releases)<br>[![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://github.com/architect9331/MaaPetit/releases) | 推荐安装包（支持后台静默更新）；便携包完整解压到普通目录后运行 `MaaPetit.exe` |
+| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://github.com/architect9331/MaaPetit/releases)<br>[![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://github.com/architect9331/MaaPetit/releases) | 推荐安装包（支持后台静默更新）；便携包完整解压到普通目录后运行 `学习(5612).exe` |
 | macOS | [![Apple Silicon DMG](https://img.shields.io/badge/Apple_Silicon-DMG-555555?logo=apple&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | 仅 Apple Silicon（macOS 14+），DMG 拖入应用程序目录（[macOS 指南](docs/zh-cn/manual/macos.md)） |
 | Linux | [![Tar.gz x64](https://img.shields.io/badge/Tar.gz-x64-e95420?logo=linux&logoColor=white)](https://github.com/architect9331/MaaPetit/releases) | 便携包，解压后运行 `./MaaPetit.sh` |
 
