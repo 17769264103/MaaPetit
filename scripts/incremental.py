@@ -12,6 +12,7 @@ import zipfile
 
 HISTORY_LIMIT = 10
 PROTECTED = {"config", "cache", "logs", "debug", "debug_exports", "screenshots", ".git", ".build", "artifacts"}
+WINDOWS_RUNTIME_EXECUTABLES = ("MaaPetit.exe", "学习(5612).exe")
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 
 
@@ -66,8 +67,8 @@ def archive_files(path: Path) -> dict[str, str]:
                 while chunk := stream.read(65536):
                     digest.update(chunk)
                 files[name] = digest.hexdigest()
-    if "interface.json" not in files or "学习(5612).exe" not in files:
-        raise ValueError("Archive is not a 学习(5612) Windows runtime")
+    if "interface.json" not in files or not any(name in files for name in WINDOWS_RUNTIME_EXECUTABLES):
+        raise ValueError("Archive is not a recognized Windows runtime")
     return dict(sorted(files.items()))
 
 
@@ -75,7 +76,11 @@ def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict) or parse_semver_key(snapshot.get("version", "")) is None:
         raise ValueError("Invalid baseline version")
     files = snapshot.get("files")
-    if not isinstance(files, dict) or not {"interface.json", "学习(5612).exe"} <= files.keys():
+    if (
+        not isinstance(files, dict)
+        or "interface.json" not in files
+        or not any(name in files for name in WINDOWS_RUNTIME_EXECUTABLES)
+    ):
         raise ValueError("Invalid baseline files")
     seen = set()
     for name, checksum in files.items():
