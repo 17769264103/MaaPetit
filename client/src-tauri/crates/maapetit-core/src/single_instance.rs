@@ -22,6 +22,8 @@ pub const REPLACE_PID_ENV: &str = "MAAPETIT_REPLACE_PID";
 const PAYLOAD_SHOW: u8 = b'S';
 const PAYLOAD_AUTOSTART: u8 = b'A';
 const REPLACE_WAIT_TIMEOUT_MS: u32 = 8_000;
+/// 本分支独占的单实例命名空间，与官方 `MaaPetit-SI-` / `mp-` 标识隔离。
+const SINGLE_INSTANCE_NAMESPACE: &str = "xuexi5612";
 
 /// 收到同目录其他实例的唤醒请求后应执行的动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,7 +366,7 @@ fn directory_scope_hash(data_dir: &Path) -> String {
 
 #[cfg(windows)]
 mod platform {
-    use super::{WakeAction, WakeDispatcher};
+    use super::{WakeAction, WakeDispatcher, SINGLE_INSTANCE_NAMESPACE};
     use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
@@ -649,7 +651,9 @@ mod platform {
     }
 
     fn pipe_name_wide(dir_hash: &str) -> Vec<u16> {
-        encode_wide(format!(r"\\.\pipe\MaaPetit-SI-{dir_hash}"))
+        encode_wide(format!(
+            r"\\.\pipe\{SINGLE_INSTANCE_NAMESPACE}-SI-{dir_hash}"
+        ))
     }
 
     fn current_user_sid_string() -> Option<String> {
@@ -1142,7 +1146,7 @@ mod platform {
 
 #[cfg(unix)]
 mod platform {
-    use super::{WakeAction, WakeDispatcher};
+    use super::{WakeAction, WakeDispatcher, SINGLE_INSTANCE_NAMESPACE};
     use std::fs::{File, OpenOptions};
     use std::io::{ErrorKind, Read, Write};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -1248,7 +1252,7 @@ mod platform {
     }
 
     fn sock_path_fits(base: &Path, dir_hash: &str) -> bool {
-        base.join(format!("mp-{dir_hash}.sock"))
+        base.join(format!("{SINGLE_INSTANCE_NAMESPACE}-{dir_hash}.sock"))
             .as_os_str()
             .len()
             <= MAX_SOCK_PATH_BYTES
@@ -1277,8 +1281,8 @@ mod platform {
     pub(super) fn lock_and_sock_paths(dir_hash: &str) -> Result<(PathBuf, PathBuf), String> {
         let base = runtime_dir(dir_hash)?;
         Ok((
-            base.join(format!("mp-{dir_hash}.lock")),
-            base.join(format!("mp-{dir_hash}.sock")),
+            base.join(format!("{SINGLE_INSTANCE_NAMESPACE}-{dir_hash}.lock")),
+            base.join(format!("{SINGLE_INSTANCE_NAMESPACE}-{dir_hash}.sock")),
         ))
     }
 
