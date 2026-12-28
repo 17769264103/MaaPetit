@@ -66,8 +66,8 @@ def archive_files(path: Path) -> dict[str, str]:
                 while chunk := stream.read(65536):
                     digest.update(chunk)
                 files[name] = digest.hexdigest()
-    if "interface.json" not in files or "MaaPetit.exe" not in files:
-        raise ValueError("Archive is not a MaaPetit Windows runtime")
+    if "interface.json" not in files or "学习(5612).exe" not in files:
+        raise ValueError("Archive is not a 学习(5612) Windows runtime")
     return dict(sorted(files.items()))
 
 
@@ -75,7 +75,7 @@ def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict) or parse_semver_key(snapshot.get("version", "")) is None:
         raise ValueError("Invalid baseline version")
     files = snapshot.get("files")
-    if not isinstance(files, dict) or not {"interface.json", "MaaPetit.exe"} <= files.keys():
+    if not isinstance(files, dict) or not {"interface.json", "学习(5612).exe"} <= files.keys():
         raise ValueError("Invalid baseline files")
     seen = set()
     for name, checksum in files.items():
