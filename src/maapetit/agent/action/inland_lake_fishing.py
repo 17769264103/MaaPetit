@@ -1297,6 +1297,9 @@ def _run_inland_session(
             )
         )
 
+        report_started_at = task_time.monotonic()
+        report_due_at = report_started_at + 1800.0
+        report_last_catches = 0
         while not runtime.stopped:
             if max_grid_steps > 0 and patrol.grid_steps >= max_grid_steps:
                 counters.stop_reason = "达到最大步数上限"
@@ -1312,6 +1315,27 @@ def _run_inland_session(
                 counters.stop_reason = reached_reason
                 runtime.log(f"已满足停止条件（{reached_reason}），鱼塘自动钓鱼安全收尾。")
                 break
+
+            report_now = task_time.monotonic()
+            if report_now >= report_due_at:
+                elapsed = max(0.0, report_now - report_started_at)
+                while report_due_at <= report_now:
+                    report_due_at += 1800.0
+                recent_catches = counters.catches - report_last_catches
+                report_last_catches = counters.catches
+                rate = counters.catches * 3600.0 / elapsed if elapsed > 0 else 0.0
+                harvest_summary = format_harvest_summary(
+                    harvest_counts, counters.catches, fish_rarity=tracker.fish_rarity
+                )
+                harvest_note = f"，渔获统计：{harvest_summary}" if harvest_summary else ""
+                eat_note = f"，自动进食 {counters.eats} 次" if counters.eats > 0 else ""
+                runtime.log(
+                    f"【鱼塘半小时汇报】已运行 {int(elapsed) // 3600:02d}:"
+                    f"{(int(elapsed) % 3600) // 60:02d}:{int(elapsed) % 60:02d}，"
+                    f"累计抛竿 {counters.casts} 次，钓获 {counters.catches} 条"
+                    f"（近30分钟 {recent_catches} 条），{rate:.1f} 条/小时，"
+                    f"沿{route_label}走 {patrol.grid_steps} 步{eat_note}{harvest_note}。"
+                )
 
             patrol.refresh_lighting()
             frame = runtime.capture()

@@ -677,6 +677,10 @@ class SixCastVision:
         self.native = native
         self.fishing = fishing
         self.rt = rt
+        try:
+            self.native.six_pond_white_reticle_fallback = True
+        except (AttributeError, TypeError):
+            pass
 
     def __getattr__(self, name):
         return getattr(self.native, name)

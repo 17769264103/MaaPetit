@@ -69,6 +69,9 @@ class CoastalVision:
         # Opt-in only for the ordinary inland pond path. Six-pond/coastal detection
         # keeps its existing classifier authority.
         self.hotspring_pink_reticle_fallback = False
+        # Six-pond opts in: fixed ponds at dusk/snow lighting can make the crop
+        # classifier reject a template+ring-verified reticle as "none".
+        self.six_pond_white_reticle_fallback = False
         self._load_templates()
 
     def _load_gray(self, filename: str) -> Frame | None:
@@ -250,6 +253,16 @@ class CoastalVision:
         if cls is None:
             return hit_ret
         if cls.label == "none" and cls.confidence >= 0.80:
+            if (
+                getattr(self, "six_pond_white_reticle_fallback", False)
+                and hit_ret is not None
+                and score >= 0.78
+                and hit_ret.coverage >= 0.25
+            ):
+                # At these fixed stations template + elliptical ring geometry
+                # (coverage >= 0.25) is stronger evidence than a "none" crop
+                # classification under dusk/snow lighting.
+                return hit_ret
             if getattr(self, "hotspring_pink_reticle_fallback", False) and _is_hotspring_pink_surface(
                 bgr, rcx, rcy, scale, vertical_scale
             ):
