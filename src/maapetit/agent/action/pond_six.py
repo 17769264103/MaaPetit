@@ -334,6 +334,9 @@ class Landing:
 # Signed base inputs. Apply the pond's horizontal calibration exactly once.
 CAST_DX = {"1": -600, "2": 600, "3": -900}
 PRE_MOVE_DELAY = 0.180
+CORNER_BACKOUT_SECONDS = 0.55
+CORNER_BACKOUT_SETTLE_S = 0.05
+CORNER_STEADY_FRAMES = 6
 NUDGE_CENTER_PX = (
     12  # Reticle coordinates use the same 1280-wide reference as the servo.
 )
@@ -2468,6 +2471,10 @@ class SixRecovery:
         self.rt.log("钓位仍不明确，沿道路正向前进，到墙边后转向找池。")
         if self.walk_to_corner():
             return True
+        # Forward may be blocked by the raised pond wall or a snow corner.
+        # Step back once before polling the four directions so the next walk
+        # does not start from inside the same wall corner.
+        r.back_out_from_corner()
         for i in range(4):
             frame = self.idle_frame(0.16)
             if self.confirm(frame):
@@ -2764,6 +2771,18 @@ class SixPatrol(Patrol):
             self.movement_keys.enter_context(self.rt.pressed_keys(self.actions))
             self.event("movement_down forward toggle_run")
         self.check_motion()
+
+    def back_out_from_corner(self, seconds=CORNER_BACKOUT_SECONDS):
+        """Take one short backward step to clear a wall/snow corner before retrying."""
+        self.check_motion()
+        self.movement_keys.close()
+        self.check_motion()
+        self.event(f"corner_backout seconds={seconds:.2f}")
+        with self.rt.pressed_keys(["backward"]) as keys:
+            self.check_motion()
+            keys.wait(seconds, restore=False)
+        self.check_motion()
+        self.rt.sleep(CORNER_BACKOUT_SETTLE_S)
 
     def verify(self, station, frame):
         self.verified = None
@@ -3161,8 +3180,9 @@ class SixPatrol(Patrol):
             steady = steady + 1 if yaw is not None and abs(yaw) <= 12 else 0
             if steady >= 2:
                 self.check_motion()
+                self.back_out_from_corner()
                 self.keep_running()
-                self.rt.log(f"已恢复前台行走，重新确认 {dest.name} 钓位。")
+                self.rt.log(f"前往 {dest.name} 途中受阻，已小步后退脱困并继续前进。")
                 return True
             self.rt.sleep(0.18)
             frame = self.capture()
@@ -3173,18 +3193,21 @@ class SixPatrol(Patrol):
             self.recovery.blocked = 0
             self.recovery.next_poll = 0.0
             self.recovery.check_day()
-        self.keep_running()
         dest = ROUTE[(self.start_index + self.leg + 1) % len(ROUTE)]
         self.event(
             f"next {self.station.name}->{dest.name} right=90 heading={dest.heading}"
         )
-        # W stays down while the foreground controller turns. The first
-        # 72-degree burst can start movement before fine alignment finishes.
-        start = time.monotonic()
+        # Finish the right-angle turn before pressing forward again. Keeping W
+        # held during the turn can carry the character into the raised wall or
+        # snowy corner and leave it pushing against the wall.
         old_frame = self.last
+        self.movement_keys.close()
+        self.check_motion()
         self.finish_right()
         self.check_motion()
         self.event(f"depart {self.station.name}", f"depart_{self.station.name}")
+        self.keep_running()
+        start = time.monotonic()
         moving_at = time.monotonic()
         laps = max(0, int(self.params.get("laps", 0)))
         needs_next = not laps or self.leg + 1 < len(ROUTE) * laps
@@ -3196,6 +3219,9 @@ class SixPatrol(Patrol):
         next_trim = 0.45
         hits = 0
         previous = None
+        backouts = 0
+        steady = 0
+        previous_sample = None
         self.quick = self.seed = None
         while True:
             self.check_motion()
@@ -3236,6 +3262,43 @@ class SixPatrol(Patrol):
                         hits = 0
                         continue
             if elapsed < earliest or not self.verify(dest, frame):
+                if elapsed >= earliest and backouts < 2:
+                    sample = (
+                        frame[520:692:4, 410:1030:4]
+                        if isinstance(frame, np.ndarray)
+                        and frame.ndim >= 2
+                        and frame.shape[0] >= 692
+                        and frame.shape[1] >= 1030
+                        else None
+                    )
+                    if (
+                        sample is not None
+                        and previous_sample is not None
+                        and sample.shape == previous_sample.shape
+                        and sample.size
+                    ):
+                        changed = float(
+                            np.mean(cv2.absdiff(previous_sample, sample) > 14)
+                        )
+                        steady = steady + 1 if changed < 0.02 else 0
+                    else:
+                        steady = 0
+                    previous_sample = None if sample is None else sample.copy()
+                    if steady >= CORNER_STEADY_FRAMES:
+                        self.check_motion()
+                        self.back_out_from_corner()
+                        self.keep_running()
+                        self.rt.log(
+                            f"前往 {dest.name} 途中疑似抵住墙角，已小步后退脱困并重新前进。"
+                        )
+                        self.event(f"corner_retry target={dest.name} steady={steady}")
+                        backouts += 1
+                        steady = 0
+                        previous_sample = None
+                        moving_at = time.monotonic()
+                else:
+                    steady = 0
+                    previous_sample = None
                 hits = 0
                 continue
             hits += 1
