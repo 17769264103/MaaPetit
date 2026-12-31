@@ -671,7 +671,7 @@ class AimReadout:
 
 
 class SixCastVision:
-    """Keep normal detections authoritative. Check clipped red arcs only at startup."""
+    """Keep normal detections authoritative; recover clipped red arcs on any miss."""
 
     def __init__(self, native, fishing, rt):
         self.native = native
@@ -691,9 +691,9 @@ class SixCastVision:
         else:
             ret = self.native.detect_cast_reticle(bgr, **kwargs)
         partial = False
-        if ret is None and hold.first is None:
+        if ret is None:
             if (
-                hold.missing < 2
+                hold.missing < 5
                 and kwargs.get("horizontal_scale", 1.0) >= 0.999
                 and not fv.is_idle_hud(self.fishing, bgr)
             ):
