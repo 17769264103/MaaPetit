@@ -19,6 +19,7 @@
         "SixFishing_TravelFood",
         "SixFishing_Strategy",
         "SixFishing_FastBite",
+        "SixFishing_IntervalNotify",
         "SixFishing_Debug"
       ]
     },
@@ -98,6 +99,61 @@
           "custom_action_param": {
             "max_catches": "{max_catches}",
             "laps": "{laps}"
+          }
+        }
+      }
+    },
+    "SixFishing_IntervalNotify": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.CoastalFishing_IntervalNotify.label",
+      "description": "$option.SixFishing_IntervalNotify.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": [
+            "SixFishing_IntervalMinutes"
+          ],
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "interval_notify": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "interval_notify": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_IntervalMinutes": {
+      "type": "input",
+      "label": "$option.CoastalFishing_IntervalMinutes.label",
+      "inputs": [
+        {
+          "name": "minutes",
+          "label": "$option.CoastalFishing_IntervalMinutes.label",
+          "default": "30",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,3}$",
+          "pattern_msg": "$option.CoastalFishing_IntervalMinutes.error"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_SixFishing": {
+          "custom_action_param": {
+            "interval_minutes": "{minutes}"
           }
         }
       }

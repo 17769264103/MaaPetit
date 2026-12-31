@@ -1755,6 +1755,9 @@ class SixFishing(PairFishing):
             else:
                 left = max(0, self.remaining - 1)
             self.report_school(left)
+        meter = getattr(getattr(self.route, "recovery", None), "meter", None)
+        if isinstance(meter, EfficiencyMeter):
+            meter.report()
         return result
 
     def leave_after_catch(self, pond):
@@ -2176,8 +2179,13 @@ class EfficiencyMeter:
 
     def __init__(self, fishing):
         self.s = fishing
+        # Same "间隔通知" option contract as the ordinary pond task. Defaults
+        # to an on, 30-minute report when older payloads omit both fields.
+        self.enabled, self.minutes, self.PERIOD = lake._interval_report_settings(
+            fishing.route.params
+        )
         self.started = time.monotonic()
-        self.due = self.started + self.PERIOD
+        self.due = self.started + self.PERIOD if self.enabled else float("inf")
         self.recent = deque()
         self.pools = {n: [0, 0] for n in "123"}
         self.recasts = self.meals = self.meal_resumes = 0
@@ -2207,7 +2215,7 @@ class EfficiencyMeter:
 
     def report(self, *, final=False):
         now = time.monotonic()
-        if not final and now < self.due:
+        if not final and (not self.enabled or now < self.due):
             return
         elapsed = now - self.started
         if elapsed <= 0:
@@ -2234,9 +2242,15 @@ class EfficiencyMeter:
         )
         if not self.s.rt.stopped:
             h, rem = divmod(int(elapsed), 3600)
+            title = (
+                "六池半小时汇报"
+                if self.minutes == 30
+                else f"六池{self.minutes}分钟汇报"
+            )
             self.s.rt.log(
-                f"【六池效率】{h:02d}:{rem // 60:02d}:{rem % 60:02d}  钓获 {count.catches} 条，"
-                f"{rate:.1f} 条/小时，近30分钟 {recent} 条。{'，'.join(ratios)}。"
+                f"【{title}】已运行 {h:02d}:{rem // 60:02d}:{rem % 60:02d}，"
+                f"累计抛竿 {count.casts} 次，钓获 {count.catches} 条，"
+                f"{rate:.1f} 条/小时，近{self.minutes}分钟 {recent} 条。{'，'.join(ratios)}。"
                 f"重抛 {self.recasts} 次，恢复 {self.recoveries} 次共 {seconds:.1f} 秒，"
                 f"途中进食后直接续行 {self.meal_resumes}/{self.meals} 次。"
             )
