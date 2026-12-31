@@ -83,9 +83,12 @@ def test_recovery_can_wait_for_idle_without_transit_checks(tmp_path, monkeypatch
     patrol.fishing_vision = Mock()
     patrol.hold_generation = patrol.adapter.generation
     monkeypatch.setattr(patrol, "keep_running", Mock())
+    backout = Mock()
+    monkeypatch.setattr(patrol, "back_out_from_corner", backout)
     monkeypatch.setattr(six.fv, "is_idle_hud", Mock(side_effect=[False] * 7 + [True, True]))
     monkeypatch.setattr(six, "pair_grid", lambda frame: 0)
     assert patrol.recover_crossing(rt.capture(), six.ROUTE[1])
+    backout.assert_called_once()
     patrol.recovery.watch.assert_not_called()
     patrol.recovery.seeking = True
     with pytest.raises(route.Lost, match="blocked"):
