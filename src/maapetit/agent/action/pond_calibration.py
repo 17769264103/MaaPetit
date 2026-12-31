@@ -23,6 +23,7 @@ from maapetit.agent.action.pond_route import (
 )
 from maapetit.agent.coastal.reticle_detector import detect_runtime_reticle
 from maapetit.agent.flick_calibration import (
+    Axis,
     FlickCalibration,
     FlickModel,
     Sample,
@@ -31,7 +32,8 @@ from maapetit.agent.flick_calibration import (
 from maapetit.agent.navigation.line_route import ensure_walk_mode
 from maapetit.agent.task_control import TaskStopped
 
-RATE = 0.10
+RATE = 1.0
+PRIOR_WEIGHT = 16.0
 SEED_KEY = ("pond", 1280, 720)
 CHECK_PX = 18
 SOFT_CHECK_PX = 21
@@ -78,6 +80,37 @@ class StableModel(FlickModel):
                     reports.append("XY"[i] + " 达到六池倍率保护范围，保留上次参数")
                     break
         return reports
+
+
+def _soften_prior(model, target=PRIOR_WEIGHT):
+    """Keep the seed prediction but let clean live casts move it within a session.
+
+    The bundled per-pool seeds carry ~160-190 units of weight, so previously a
+    whole session added only ~0.1% influence and learning looked frozen. Scale
+    all regression moments together (predictions stay identical) down to a
+    short effective window; re-soften only after the weight doubles again.
+    """
+    axes = []
+    for axis in model.axes:
+        weight = axis.weight
+        if weight <= 2.0 * target:
+            axes.append(axis)
+            continue
+        f = target / weight
+        axes.append(
+            Axis(
+                weight=weight * f,
+                weight_sq=axis.weight_sq * f * f,
+                az=axis.az * f,
+                azz=axis.azz * f,
+                b=axis.b * f,
+                bz=axis.bz * f,
+                residual_scale=axis.residual_scale,
+                accepted_casts=axis.accepted_casts,
+                x_second=axis.x_second * f,
+            )
+        )
+    return FlickModel(*axes)
 
 
 def profile_path(key):
@@ -236,6 +269,7 @@ def open_model(key, number, seed_model):
     if model is None:
         model = anchor or FlickModel()
         source = ("calibrated" if token else "seed") if anchor else "native"
+    model = _soften_prior(model)
     return cache, StableModel(model, anchor), source
 
 

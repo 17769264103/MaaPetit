@@ -33,7 +33,8 @@ from maapetit.agent.diagnostics import diagnostic_image
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, PondMotion
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import DEFAULT_INLAND_LINE_MODEL
-from maapetit.agent.navigation.line_route import ensure_walk_mode
+from maapetit.agent.navigation.beacon_nav import _is_sprinting
+from maapetit.agent.navigation.line_route import ensure_walk_mode, release_binding
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.stamina import StaminaReady, StaminaService, StaminaStopped, ToolIdlePolicy
 from maapetit.agent.task_control import FocusLost, TaskStopped
@@ -42,6 +43,7 @@ from maapetit.agent.task_control import FocusLost, TaskStopped
 # Six-pond uses the ordinary pond hook-knock audio gate with a 5 s window
 # after the bobber lands. Vision bite timeout remains the 14/20 s fallback.
 KNOCK_SILENCE_SECONDS = 5.0
+SIX_POND_RELEASE_TOLERANCE_PX = 24.0
 
 
 def six_water_segmenter():
@@ -1476,6 +1478,9 @@ class SixFishing(PairFishing):
 
     def run_session(self):
         recovery = SixRecovery(self)
+        # Short-range fixed ponds: locks >24 px off the fish centre miss far
+        # more often, so allow one recenter before releasing the cast.
+        self.rt.six_pond_release_tolerance_px = SIX_POND_RELEASE_TOLERANCE_PX
         if self.pool_trackers:
             self.route.event("pond_motion pools=1,2,3 strategy=predictive_flick")
             self.rt.log("1、2、3 号池均使用预判快瞄，各池独立学习。")
@@ -2435,6 +2440,7 @@ class SixRecovery:
         started = time.monotonic()
         previous = prior_frame = prior_match = found = None
         steady = 0
+        ensure_walk_mode(self.rt, self.r.adapter, self.r.last)
         self.r.event("recovery_forward")
         with self.rt.pressed_keys(["forward"]):
             for _ in range(40):
@@ -2619,6 +2625,8 @@ class SixPatrol(Patrol):
         self.fishing_vision = None
         self.movement = set()
         self.movement_keys = ExitStack()
+        self._sprint_hud_ok = False
+        self._sprint_tap_unverified = False
         self.verified = self.seed = self.quick = None
         self.wait_origin = None
         self.saver = None
@@ -2782,15 +2790,23 @@ class SixPatrol(Patrol):
             self.rt.sleep(0.10)
         raise Lost("持续无法确定岸边角度")
 
-    actions = ("forward", "toggle_run")
+    actions = ("forward",)
+    SPRINT_ACTION = "toggle_run"
 
     def start_running(self):
-        keys = tuple(self.adapter.bindings.get(name) for name in self.actions)
+        keys = tuple(
+            self.adapter.bindings.get(name)
+            for name in self.actions + (self.SPRINT_ACTION,)
+        )
         if any(k.kind != "key" for k in keys) or len({k.code for k in keys}) != 2:
             raise Lost("请检查前进、奔跑的键盘绑定")
-        self.movement = {k.code for k in keys}
+        # LShift (toggle_run) is a toggle, not a hold key. Keep only forward
+        # in the movement hold so releasing/reacquiring it across turns,
+        # fishing or meals never flips the sprint state.
+        self.movement = {keys[0].code}
         self.hold_generation = self.adapter.generation
         self.keep_running()
+        self.ensure_sprint(True)
 
     def keep_running(self):
         self.check_motion()
@@ -2800,8 +2816,61 @@ class SixPatrol(Patrol):
             self.movement_keys.close()
             self.check_motion()
             self.movement_keys.enter_context(self.rt.pressed_keys(self.actions))
-            self.event("movement_down forward toggle_run")
+            self.event("movement_down forward")
         self.check_motion()
+
+    def _sprint_visible(self, frame):
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.size == 0:
+            return None
+        try:
+            return bool(
+                _is_sprinting(
+                    frame,
+                    horizontal_scale=getattr(
+                        self.rt, "capture_horizontal_scale", 1.0
+                    ),
+                )
+            )
+        except (cv2.error, TypeError, ValueError):
+            return None
+
+    def _tap_toggle_run(self):
+        binding = self.adapter.bindings.get(self.SPRINT_ACTION)
+        if binding is None or binding.kind != "key":
+            raise Lost("请检查前进、奔跑的键盘绑定")
+        self.adapter.check()
+        self.adapter._down(binding)
+        try:
+            self.adapter.wait(0.04, restore=False)
+        finally:
+            release_binding(self.adapter, binding)
+        self.rt.sleep(0.08)
+
+    def ensure_sprint(self, want=True):
+        """Keep sprint on for travel; tap toggle_run at most once per leg."""
+        self.check_motion()
+        state = self._sprint_visible(self.last)
+        if state is None:
+            self.event(f"sprint want={int(want)} unknown=1")
+            return False
+        if state == want:
+            self._sprint_hud_ok = True
+            self.event(f"sprint want={int(want)} already=1")
+            return True
+        if not self._sprint_hud_ok and self._sprint_tap_unverified:
+            # The HUD detector never confirmed a state change here; do not
+            # keep tapping a toggle key every leg and flip-flop sprint.
+            self.event(f"sprint want={int(want)} unverified=1 skip=1")
+            return False
+        self._tap_toggle_run()
+        state = self._sprint_visible(self.capture())
+        verified = state == want
+        if verified:
+            self._sprint_hud_ok = True
+        else:
+            self._sprint_tap_unverified = True
+        self.event(f"sprint want={int(want)} verified={int(verified)}")
+        return verified
 
     def back_out_from_corner(self, seconds=CORNER_BACKOUT_SECONDS):
         """Take one short backward step to clear a wall/snow corner before retrying."""
@@ -3238,6 +3307,7 @@ class SixPatrol(Patrol):
         self.check_motion()
         self.event(f"depart {self.station.name}", f"depart_{self.station.name}")
         self.keep_running()
+        self.ensure_sprint(True)
         start = time.monotonic()
         moving_at = time.monotonic()
         laps = max(0, int(self.params.get("laps", 0)))

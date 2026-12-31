@@ -181,6 +181,7 @@ def test_movement_reacquires_logical_keys_after_release(tmp_path):
     from contextlib import contextmanager
 
     route = make_route(tmp_path)
+    route.event = Mock()
     adapter = route.adapter
     adapter.held = set()
     adapter.bindings = {
@@ -201,12 +202,71 @@ def test_movement_reacquires_logical_keys_after_release(tmp_path):
     route.rt.pressed_keys = hold
     route.start_running()
     route.keep_running()
-    assert adapter.held == {72, 17}
+    assert adapter.held == {72}
     adapter.held.clear()
     route.keep_running()
-    assert entered == [("forward", "toggle_run")] * 2
+    assert entered == [("forward",)] * 2
     route.movement_keys.close()
     assert not adapter.held
+
+
+def test_sprint_toggle_is_tapped_once_when_walking_not_reheld(monkeypatch):
+    import numpy as np
+
+    route = make_route(Path("."))
+    route.event = Mock()
+    route.check_motion = Mock()
+    route.adapter.bindings = {
+        "forward": NS(code=72, kind="key"),
+        "toggle_run": NS(code=17, kind="key"),
+    }
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    route.last = frame
+    route.capture = Mock(return_value=frame)
+    route.adapter._down = Mock()
+    route.adapter.wait = Mock()
+    route.adapter.release_key = Mock()
+    states = iter([False, True, True])
+    shown = []
+
+    def visible(_frame, **_kwargs):
+        shown.append(True)
+        return next(states)
+
+    monkeypatch.setattr(six, "_is_sprinting", visible)
+
+    assert route.ensure_sprint(True) is True
+    route.adapter._down.assert_called_once_with(route.adapter.bindings["toggle_run"])
+    route.adapter.wait.assert_called_once_with(0.04, restore=False)
+    route.adapter.release_key.assert_called_once_with(17)
+    # HUD already shows sprint on: never tap toggle_run again.
+    assert route.ensure_sprint(True) is True
+    route.adapter._down.assert_called_once()
+
+
+def test_unverified_hud_never_flip_flops_toggle_run(monkeypatch):
+    import numpy as np
+
+    route = make_route(Path("."))
+    route.event = Mock()
+    route.check_motion = Mock()
+    route.adapter.bindings = {
+        "forward": NS(code=72, kind="key"),
+        "toggle_run": NS(code=17, kind="key"),
+    }
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    route.last = frame
+    route.capture = Mock(return_value=frame)
+    route.adapter._down = Mock()
+    route.adapter.wait = Mock()
+    route.adapter.release_key = Mock()
+    monkeypatch.setattr(six, "_is_sprinting", lambda _frame, **_kwargs: False)
+
+    assert route.ensure_sprint(True) is False
+    assert route.adapter._down.call_count == 1
+    # HUD never confirms; do not tap the toggle again and switch sprint off.
+    assert route.ensure_sprint(True) is False
+    assert route.adapter._down.call_count == 1
 
 
 def test_patrol_fishes_six_ponds_and_stops_at_lap_limit(tmp_path, monkeypatch):

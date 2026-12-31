@@ -72,6 +72,7 @@ def test_advance_finishes_right_turn_before_reacquiring_forward(monkeypatch):
     route.movement_keys = Stack()
     route.finish_right = Mock(side_effect=lambda: events.append("finish_right"))
     route.keep_running = Mock(side_effect=lambda: events.append("keep_running"))
+    route.ensure_sprint = Mock()
     route.capture = Mock(return_value=frame)
     route.verify = Mock(return_value=True)
     route.adapter.wait = Mock(
@@ -121,6 +122,7 @@ def test_advance_backs_out_when_forward_is_steady_at_wall(monkeypatch):
     route.movement_keys = Stack()
     route.finish_right = Mock(side_effect=lambda: events.append("finish_right"))
     route.keep_running = Mock(side_effect=lambda: events.append("keep_running"))
+    route.ensure_sprint = Mock()
     route.capture = Mock(return_value=frame)
     route.verify = Mock(return_value=False)
     route.recover_crossing = Mock(return_value=False)

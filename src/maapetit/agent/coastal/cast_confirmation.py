@@ -539,6 +539,7 @@ def _plan_verified_center_nudge(
     view_scale: tuple[float, float] = (1.0, 1.0),
     first_min_offset: float | None = None,
     second_min_offset: float | None = None,
+    pond_release_tolerance_px: float | None = None,
 ) -> tuple[tuple[float, float] | None, float, bool]:
     """Decide whether a verified solid-ring lock should recenter before release.
 
@@ -552,7 +553,12 @@ def _plan_verified_center_nudge(
     # Pond direct casts already move the full offset, so each recentre is a
     # second recheck (~0.3s). Pond logs caught every release within 40px of the
     # fish centre and lost ~1 in 5 between 40 and 60px.
-    skip_offset = _POND_RELEASE_TOLERANCE_PX if full_pond_move else _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET
+    release_tolerance = (
+        _POND_RELEASE_TOLERANCE_PX
+        if pond_release_tolerance_px is None
+        else max(1.0, float(pond_release_tolerance_px))
+    )
+    skip_offset = release_tolerance if full_pond_move else _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET
     if pond_lead is not None and (is_moving or pond_lead != (0.0, 0.0)):
         # Keep a good lock when the fish is approaching. Correct once when
         # its projected position would leave the near-centre tolerance.
@@ -587,7 +593,7 @@ def _plan_verified_center_nudge(
         return (None, 0.0, False)
     min_offset = first_min if center_nudges_done == 0 else second_min
     if full_pond_move:
-        min_offset = _POND_RELEASE_TOLERANCE_PX
+        min_offset = release_tolerance
         edge_dist = _ref_dist(edge_x, edge_y, view_scale)
     if edge_dist < min_offset:
         return (None, 0.0, False)
@@ -862,6 +868,11 @@ def _confirm_verified_hit(
             edge_dist = math.hypot(edge_x, edge_y)
             final_edge_dist = edge_dist
             full_pond_move = isinstance(servo, _ReticleServo) and servo.full_pond_move
+            pond_release_tol = getattr(
+                runtime, "six_pond_release_tolerance_px", None
+            )
+            if pond_release_tol is None:
+                pond_release_tol = _POND_RELEASE_TOLERANCE_PX
             pond_lead = _pond_intercept(servo, tracked) if predictive_lead and tracked else None
             if full_pond_move and pond_lead is None:
                 pond_lead = (0.0, 0.0)
@@ -889,13 +900,15 @@ def _confirm_verified_hit(
                     view_scale=capture_view_scale(runtime),
                     first_min_offset=center_min_offset,
                     second_min_offset=center_second_min_offset,
+                    pond_release_tolerance_px=pond_release_tol,
                 )
             unsafe_release = (
                 edge_dist >= _COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET
                 and not skipped_moving
                 and not (
                     full_pond_move
-                    and _ref_dist(edge_x, edge_y, capture_view_scale(runtime)) <= _POND_RELEASE_TOLERANCE_PX
+                    and _ref_dist(edge_x, edge_y, capture_view_scale(runtime))
+                    <= float(pond_release_tol)
                 )
             )
             if (
