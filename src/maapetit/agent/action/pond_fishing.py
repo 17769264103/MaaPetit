@@ -103,7 +103,7 @@ class PondFishing(ABC):
         # Only for the stock popup, reconnect and food handler. Never call startup/step.
         self.idle = lake._ContinuousLinePatrol()
         self.popup = lake._PatrolPopupState()
-        self.footprints = lake.HudFootprintsClaimState.from_params({})
+        self.footprints = lake.HudFootprintsClaimState.from_params(params)
         self.stop = lake.FishingStopController(
             lake.parse_fishing_stop_policy(
                 dict(max_catches=params.get("max_catches", 0), no_catch_stop_minutes=0),
@@ -500,7 +500,9 @@ class PondFishing(ABC):
             lake._finish_inland_tracker(
                 self.rt, self.stats, self.count, self.harvest, interrupted=not completed
             )
+            fp_claimed = getattr(getattr(self, "footprints", None), "total_claimed", 0)
+            fp_note = f"，顺手领足迹 {fp_claimed} 项" if fp_claimed > 0 else ""
             self.rt.log(
-                f"{self.label}结束，共抛竿 {self.count.casts} 次，钓获 {self.count.catches} 条，进食 {self.count.eats} 次。{self.count.stop_reason}",
+                f"{self.label}结束，共抛竿 {self.count.casts} 次，钓获 {self.count.catches} 条，进食 {self.count.eats} 次{fp_note}。{self.count.stop_reason}",
                 after_stop=True,
             )

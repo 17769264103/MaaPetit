@@ -1449,6 +1449,16 @@ class SixFishing(PairFishing):
     def __init__(self, route, task_id):
         super().__init__(route, task_id)
         self.cv = SixCastVision(self.cv, self.fv, self.rt)
+        # Opt-in auto claim of Loomi Footprints with the same strategies as
+        # ordinary pond fishing. Only loaded when explicitly enabled.
+        self.footprints = lake.HudFootprintsClaimState.from_params(route.params)
+        self.footprints_vision = None
+        if bool(route.params.get("auto_claim_footprints", False)):
+            self.footprints_vision = lake.CollectionAssistVision()
+            if self.footprints_vision.ready:
+                lake.warn_if_invalid_scheduled_footprints_time(
+                    self.rt, self.footprints
+                )
         self.per_visit = 0
         self.pool_trackers = {}
         # Map existing six-pond queues to the same strategy as new queues.
@@ -1509,6 +1519,14 @@ class SixFishing(PairFishing):
             if self.fast_bite
             else "咬钩识别采用原范围。"
         )
+        if self.footprints_vision is not None and self.footprints_vision.ready:
+            if self.footprints.is_scheduled_mode:
+                fp_zh = f"每日 {self.footprints.normalized_scheduled_time} 定时领取"
+            elif self.footprints.is_periodic_mode:
+                fp_zh = f"{self.footprints.periodic_interval_label_zh}周期领取"
+            else:
+                fp_zh = "实时领取（启动及每次收竿后检测礼物角标）"
+            self.rt.log(f"自动领取络米足迹已启用：{fp_zh}。")
         try:
             return recovery.run()
         finally:
@@ -1518,6 +1536,62 @@ class SixFishing(PairFishing):
                     self.route.event(
                         "bite_perf " + json.dumps(summary, ensure_ascii=False)
                     )
+
+    def _footprints_account_key(self):
+        acct = getattr(self.stats, "account_key", None)
+        if isinstance(acct, str) and acct and acct != "default":
+            return acct
+        return None
+
+    def _claim_footprints_if_due(self, *, startup=False):
+        vision = getattr(self, "footprints_vision", None)
+        if vision is None or not vision.ready or self.rt.stopped:
+            return False
+        state = self.footprints
+        timed = bool(
+            getattr(state, "is_scheduled_mode", False)
+            or getattr(state, "is_periodic_mode", False)
+        )
+        if not startup:
+            if timed:
+                due = lake.is_scheduled_footprints_claim_due(
+                    state,
+                    now_fn=lake.task_time.monotonic,
+                    account_key=self._footprints_account_key(),
+                )
+            else:
+                due = lake.task_time.monotonic() >= getattr(
+                    state, "cooldown_until", 0.0
+                )
+            if not due:
+                return False
+        frame = self.rt.capture()
+        if frame is None:
+            return False
+        res = lake.maybe_claim_hud_footprints(
+            self.rt,
+            frame,
+            vision,
+            state,
+            adapter=self.adapter,
+            now_fn=lake.task_time.monotonic,
+            account_key=self._footprints_account_key(),
+        )
+        triggered = bool(getattr(res, "triggered", False))
+        if triggered and not self.rt.stopped:
+            if self.route.hold_generation is not None:
+                self.route.movement_keys.close()
+                self.route.top()
+                self.rt.sleep(0.12)
+                self.route.keep_running()
+            if not startup:
+                self.forget_target()
+        return triggered
+
+    def start_session(self):
+        super().start_session()
+        if not self.rt.stopped:
+            self._claim_footprints_if_due(startup=True)
 
     def check_hud(self):
         began = perf_counter()
@@ -1758,6 +1832,14 @@ class SixFishing(PairFishing):
         meter = getattr(getattr(self.route, "recovery", None), "meter", None)
         if isinstance(meter, EfficiencyMeter):
             meter.report()
+        if (
+            result.status == "caught"
+            and not self.rt.stopped
+            and not self.stop.check(self.count.catches)
+            and self.handoff is None
+            and self.route.pending_right is None
+        ):
+            self._claim_footprints_if_due(startup=False)
         return result
 
     def leave_after_catch(self, pond):
