@@ -103,6 +103,20 @@ def valid_water(station, fractions):
     return min(left, right) >= 0.35 if station.double else left >= 0.20 and right < 0.25
 
 
+def _six_cast_priority_key(fish, *, prioritize_gold):
+    """Prefer stable mid-range, interior targets on the fixed six-pond stations.
+
+    Observed six-pond escapes were much more frequent for very close targets
+    (<=200 px) and targets near the near bank (cy > 250). The whole target pond
+    is in reach at these stations, so prioritize interior mid-range fish.
+    """
+    tier = 0 if (prioritize_gold and fish.is_gold) else 1
+    dist = float(fish.dist_to_player)
+    near_bank_penalty = max(0.0, float(fish.cy) - 250.0) * 0.8
+    score = abs(dist - 285.0) + near_bank_penalty
+    return (tier, round(score, 3), -dist)
+
+
 def landmark(station, frame):
     """Near-bank foam measured on the two recorded laps at 1280 x 720."""
     h, s, v = cv2.split(cv2.cvtColor(frame[180:500, 260:740], cv2.COLOR_BGR2HSV))
@@ -1570,10 +1584,10 @@ class SixFishing(PairFishing):
                 for x, y in active
             )
         ]
-        # Preserve the normal target ordering without using distance as a veto.
+        # Prefer interior mid-range fish; close/near-bank fish escape more often.
         return sorted(
             result,
-            key=lambda d: iv._inland_cast_priority_key(
+            key=lambda d: _six_cast_priority_key(
                 d, prioritize_gold=self.quality == "gold_priority"
             ),
         )
