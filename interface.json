@@ -11,7 +11,7 @@
   "name": "MaaPetit",
   "title": "学习(5612)",
   "label": "学习(5612)",
-  "version": "0.3.0-beta.14",
+  "version": "0.3.0-beta.15",
   "welcome": "$interface.welcome",
   "description": "$interface.description",
   "contact": "$interface.contact",
