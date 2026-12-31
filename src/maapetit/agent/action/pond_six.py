@@ -2841,15 +2841,20 @@ class SixPatrol(Patrol):
         self.adapter.check()
         self.adapter._down(binding)
         try:
-            self.adapter.wait(0.04, restore=False)
+            # A 40 ms tap is occasionally dropped by the game under load and
+            # leaves the whole next leg walking; 80 ms is registered reliably.
+            self.adapter.wait(0.08, restore=False)
         finally:
             release_binding(self.adapter, binding)
-        self.rt.sleep(0.08)
+        self.rt.sleep(0.10)
 
     def ensure_sprint(self, want=True):
-        """Keep sprint on for travel; tap toggle_run at most once per leg."""
+        """Keep sprint on for travel using a fresh moving frame, not a stale one."""
         self.check_motion()
-        state = self._sprint_visible(self.last)
+        # During the right-angle turn forward was released, so self.last is a
+        # stationary frame whose HUD glow is off even when sprint mode is on.
+        # Only judge from a fresh capture taken after forward is held again.
+        state = self._sprint_visible(self.capture())
         if state is None:
             self.event(f"sprint want={int(want)} unknown=1")
             return False

@@ -237,7 +237,7 @@ def test_sprint_toggle_is_tapped_once_when_walking_not_reheld(monkeypatch):
 
     assert route.ensure_sprint(True) is True
     route.adapter._down.assert_called_once_with(route.adapter.bindings["toggle_run"])
-    route.adapter.wait.assert_called_once_with(0.04, restore=False)
+    route.adapter.wait.assert_called_once_with(0.08, restore=False)
     route.adapter.release_key.assert_called_once_with(17)
     # HUD already shows sprint on: never tap toggle_run again.
     assert route.ensure_sprint(True) is True
