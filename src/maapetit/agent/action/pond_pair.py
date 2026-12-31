@@ -8,9 +8,6 @@ import numpy as np
 from maapetit.agent.action.pond_fishing import HookVision, PondFishing
 
 
-PAIR_BITE_LIMIT_S = 5.0
-
-
 def pair_grid(im):
     # Crop first so even edges spanning the entire screen supply endpoints.
     # A reduced frame keeps yaw sampling out of the critical brake interval.
@@ -94,9 +91,17 @@ class PairFishing(PondFishing):
         return self.observed_water
 
     def bite_limit(self, target):
-        # Six-pond paired fishing waits exactly 5 seconds for a bite before
-        # retracting and looking for the next target.
-        return PAIR_BITE_LIMIT_S
+        # A fixed 5 s window loses many bites: successful six-pond bites have
+        # a median wait over 5 s. Keep the longer single-last-fish window and
+        # the stock 20 s window for multi-fish / non-all quality targets.
+        if (
+            self.route.params.get("fast_aim", True)
+            and self.quality == "all"
+            and self.remaining == 1
+            and not target.is_gold
+        ):
+            return 14.0
+        return super().bite_limit(target)
 
     def cast(self, target, frame, *, chained=False):
         before = self.count.casts

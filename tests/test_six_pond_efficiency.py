@@ -5,21 +5,21 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from maapetit.agent.action import pond_pair as pair
 from maapetit.agent.action import pond_six as six
 
 
-def test_six_bite_wait_is_five_seconds_for_every_target():
+def test_six_bite_wait_keeps_dynamic_long_window():
     fishing = object.__new__(six.SixFishing)
     fishing.quality = "all"
     fishing.remaining = 1
     fishing.route = NS(params={"fast_aim": True})
-    assert pair.PAIR_BITE_LIMIT_S == 5.0
-    for is_gold in (False, True):
-        assert fishing.bite_limit(NS(is_gold=is_gold)) == 5.0
-    fishing.quality = "gold_priority"
+    assert fishing.bite_limit(NS(is_gold=False)) == 14.0
+    assert fishing.bite_limit(NS(is_gold=True)) == 20.0
     fishing.remaining = 2
-    assert fishing.bite_limit(NS(is_gold=True)) == 5.0
+    assert fishing.bite_limit(NS(is_gold=False)) == 20.0
+    fishing.quality = "gold_priority"
+    fishing.remaining = 1
+    assert fishing.bite_limit(NS(is_gold=True)) == 20.0
 
 
 def test_six_target_priority_prefers_stable_interior_fish(monkeypatch):
