@@ -126,6 +126,8 @@ class Patrol(ABC):
                 "recovery",
                 "recovery_confirm",
                 "sprint",
+                "sprint_retry",
+                "sprint_lost",
                 "flick_profile",
                 "flick_update",
                 "tail_check",

@@ -172,3 +172,37 @@ def test_seek_backs_out_after_blocked_walk_before_turning(monkeypatch):
     first_right_turn = events.index(("turn", 90))
     assert events.index("backout") < first_right_turn
     assert events.count(("turn", 90)) == 3
+
+
+def test_advance_reenables_sprint_lost_mid_leg(monkeypatch):
+    route = make_route()
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    route.last = frame
+    route.hold_generation = 1
+    route.adapter.generation = 1
+    route.check_motion = Mock()
+    clock = [100.0]
+
+    class Stack:
+        def close(self):
+            pass
+
+    route.movement_keys = Stack()
+    route.finish_right = Mock()
+    route.keep_running = Mock()
+    route.ensure_sprint = Mock()
+    route.capture = Mock(return_value=frame)
+    route.verify = Mock(side_effect=[False, False, True, True])
+    route.adapter.wait = Mock(
+        side_effect=lambda *a, **k: clock.__setitem__(0, clock[0] + 0.5)
+    )
+    route._sprint_hud_ok = True
+    route._sprint_visible = Mock(side_effect=[True, False, False, True, True])
+    route._tap_toggle_run = Mock()
+    monkeypatch.setattr(six, "time", NS(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(six, "pair_grid", lambda image: 0.0)
+
+    route.advance()
+
+    assert route._tap_toggle_run.call_count == 1
+    assert any("sprint_retry" in str(c) for c in route.event.call_args_list)

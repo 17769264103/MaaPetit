@@ -3353,6 +3353,11 @@ class SixPatrol(Patrol):
         backouts = 0
         steady = 0
         previous_sample = None
+        sprint_misses = 0
+        sprint_retries = 0
+        sprint_lost_logged = False
+        last_sprint_retry = 0.0
+        trims = 0
         self.quick = self.seed = None
         while True:
             self.check_motion()
@@ -3360,6 +3365,31 @@ class SixPatrol(Patrol):
             frame = self.capture()
             self.check_motion()
             elapsed = time.monotonic() - start
+            if self._sprint_hud_ok:
+                # The game can drop sprint mid-leg (stamina, obstacle or a
+                # touch on the run toggle). One check per captured frame is
+                # almost free; two consecutive off readings re-enable it.
+                state = self._sprint_visible(frame)
+                if state is True:
+                    sprint_misses = 0
+                elif state is False and elapsed >= 0.12:
+                    sprint_misses += 1
+                    if sprint_misses >= 2:
+                        if sprint_retries < 3 and time.monotonic() - last_sprint_retry >= 0.5:
+                            self.check_motion()
+                            self._tap_toggle_run()
+                            sprint_retries += 1
+                            last_sprint_retry = time.monotonic()
+                            sprint_misses = 0
+                            self.event(
+                                f"sprint_retry target={dest.name} n={sprint_retries} "
+                                f"elapsed={elapsed:.2f}"
+                            )
+                        elif sprint_retries >= 3 and not sprint_lost_logged:
+                            sprint_lost_logged = True
+                            self.event(
+                                f"sprint_lost target={dest.name} elapsed={elapsed:.2f}"
+                            )
             if elapsed > deadline:
                 if retry_used or not self.recover_crossing(frame, dest):
                     raise Lost(f"前往 {dest.name} 超时，未确认到岸")
@@ -3379,6 +3409,7 @@ class SixPatrol(Patrol):
             if abs(yaw) > 1.3 and elapsed >= next_trim:
                 self.burst(round(yaw * self.ppd))
                 self.event(f"trim target={dest.name} yaw={yaw:.2f}")
+                trims += 1
                 next_trim = elapsed + 0.32
                 hits = 0
                 continue
@@ -3454,7 +3485,8 @@ class SixPatrol(Patrol):
                 ):
                     self.quick = now
                 self.event(
-                    f"arrived {dest.name} seconds={elapsed:.3f} held=1",
+                    f"arrived {dest.name} seconds={elapsed:.3f} held=1 "
+                    f"sprint_retries={sprint_retries} trims={trims}",
                     f"arrival_{dest.name}",
                 )
                 return
