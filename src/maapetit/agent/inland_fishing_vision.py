@@ -180,8 +180,12 @@ def _normalize_hotspring_pink_for_fish_det(bgr: Frame) -> Frame:
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
     lightness, a_channel, b_channel = cv2.split(lab)
     enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(lightness)
-    a_channel = cv2.addWeighted(a_channel, 0.55, 128, 0.45, 0)
-    b_channel = cv2.addWeighted(b_channel, 0.70, 128, 0.30, 0)
+    a_channel = np.clip(
+        a_channel.astype(np.float32) * 0.55 + 128.0 * 0.45, 0.0, 255.0
+    ).astype(np.uint8)
+    b_channel = np.clip(
+        b_channel.astype(np.float32) * 0.70 + 128.0 * 0.30, 0.0, 255.0
+    ).astype(np.uint8)
     return cv2.cvtColor(cv2.merge((enhanced, a_channel, b_channel)), cv2.COLOR_LAB2BGR)
 
 
