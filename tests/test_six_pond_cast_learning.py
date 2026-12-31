@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from maapetit.agent.action import pond_calibration as calibration
+from maapetit.agent.action import pond_six as six
 from maapetit.agent.coastal.cast_confirmation import _plan_verified_center_nudge
 from maapetit.agent.flick_calibration import Axis, FlickModel
 
@@ -81,3 +82,9 @@ def test_six_pond_tolerance_also_recenters_static_offcenter_lock():
     )
     assert vec == pytest.approx((30.0, 0.0))
     assert step == 1.0 and skipped is False
+
+
+def test_release_skip_zone_only_removes_failed_target():
+    skip = [(400.0, 400.0, 999.0), (900.0, 250.0, 999.0)]
+    assert six.release_skip_zone(skip, 410.0, 395.0) == 1
+    assert skip == [(900.0, 250.0, 999.0)]

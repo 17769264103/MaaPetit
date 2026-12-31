@@ -615,7 +615,8 @@ def _handle_missing_reticle(
     from maapetit.agent.navigation.controller import relative_camera
 
     missing_ret_streak += 1
-    max_missing = 7 if unhide_upward_on_miss else 6
+    six_extra_unhide = bool(getattr(runtime, "six_pond_extra_unhide", False))
+    max_missing = 9 if (unhide_upward_on_miss and six_extra_unhide) else 7 if unhide_upward_on_miss else 6
     if debug_hud.is_active():
         debug_hud.update_fishing(
             phase="aiming",
@@ -636,7 +637,8 @@ def _handle_missing_reticle(
             return _MissingReticleOutcome(missing_ret_streak, _ExitStaminaExhausted(frame=frame))
     # On sunken inland ponds, the initial reticle can spawn tucked beneath the overhanging
     # grass cliff lip at the bottom edge of the pond; nudging the reticle upward reveals it.
-    if unhide_upward_on_miss and not settling and missing_ret_streak in (2, 3, 4):
+    unhide_streaks = (2, 3, 4, 5, 6) if six_extra_unhide else (2, 3, 4)
+    if unhide_upward_on_miss and not settling and missing_ret_streak in unhide_streaks:
         if missing_ret_streak == 2:
             runtime.log("未识别到抛竿落点，疑似被岸边草地遮挡，尝试上移落点显露。", detail=True)
         relative_camera(runtime.controller, 0, -240, humanize=False)

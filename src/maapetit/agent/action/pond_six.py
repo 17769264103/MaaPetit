@@ -87,6 +87,19 @@ def belongs(pond, f):
     return 110 < y < 447 and 600 <= x < 1160 - 0.36 * (435 - y)
 
 
+def release_skip_zone(skip, x, y, radius=None):
+    """Drop the skip entry covering one failed target so it can be retried once."""
+    radius = iv.SKIP_ZONE_RADIUS_PX if radius is None else float(radius)
+    r2 = radius * radius
+    before = len(skip)
+    skip[:] = [
+        zone
+        for zone in skip
+        if (zone[0] - x) ** 2 + (zone[1] - y) ** 2 > r2
+    ]
+    return before - len(skip)
+
+
 def water_fractions(mask, station):
     if mask is None or mask.shape[:2] != (720, 1280):
         return 0.0, 0.0
@@ -699,7 +712,7 @@ class SixCastVision:
         partial = False
         if ret is None:
             if (
-                hold.missing < 5
+                hold.missing < 8
                 and kwargs.get("horizontal_scale", 1.0) >= 0.999
                 and not fv.is_idle_hud(self.fishing, bgr)
             ):
@@ -1481,6 +1494,9 @@ class SixFishing(PairFishing):
         # Short-range fixed ponds: locks >24 px off the fish centre miss far
         # more often, so allow one recenter before releasing the cast.
         self.rt.six_pond_release_tolerance_px = SIX_POND_RELEASE_TOLERANCE_PX
+        # Low snow-bank fish can hide the landing reticle beyond three nudges;
+        # keep trying upward reveal and clipped-red recovery until cancelled.
+        self.rt.six_pond_extra_unhide = True
         if self.pool_trackers:
             self.route.event("pond_motion pools=1,2,3 strategy=predictive_flick")
             self.rt.log("1、2、3 号池均使用预判快瞄，各池独立学习。")
@@ -1696,6 +1712,15 @@ class SixFishing(PairFishing):
             trace.finish(self, result, self.count.casts - before[0])
         if result.status == "cancelled" and result.cancel_reason == "no_reticle":
             self.missing_reticle = getattr(self, "missing_reticle", 0) + 1
+            if self.missing_reticle <= 1:
+                # Any pond can hide the landing ring behind a bank once. Drop
+                # only this target's skip entry so the next scan retries the
+                # same fish once from a restored, fresh view instead of
+                # abandoning it (and possibly the whole pond) for this pass.
+                self.route.event(
+                    f"reticle_retry_target pond={self.pond} xy={target.cx:.0f},{target.cy:.0f} "
+                    f"dropped={release_skip_zone(self.skip, target.cx, target.cy)}"
+                )
             self.forget_target()
             self.rod_check_due = True
             self.route.event(
