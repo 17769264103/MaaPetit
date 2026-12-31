@@ -39,6 +39,10 @@ from maapetit.agent.stamina import StaminaReady, StaminaService, StaminaStopped,
 from maapetit.agent.task_control import FocusLost, TaskStopped
 
 
+# Six-pond uses the ordinary pond hook-knock audio gate with a 5 s window
+# after the bobber lands. Vision bite timeout remains the 14/20 s fallback.
+KNOCK_SILENCE_SECONDS = 5.0
+
 
 def six_water_segmenter():
     return lake.get_inland_segmenter(DEFAULT_INLAND_LINE_MODEL)
@@ -1451,6 +1455,8 @@ class SixFishing(PairFishing):
         self.visit_leg = None
         self.transfer = None
         self.live_preview = None
+        self.knock_gate = None
+        self.knock_monitor = None
         self.last_progress = None
         self.seen = 0
         self.handoff = None
@@ -2522,6 +2528,9 @@ class SixRecovery:
         r, s = self.r, self.s
         r.recovery = self
         try:
+            s.knock_gate, s.knock_monitor = lake._setup_knock_gate(
+                self.rt, KNOCK_SILENCE_SECONDS
+            )
             while not self.rt.stopped:
                 self.guard()
                 if started:
@@ -2572,6 +2581,10 @@ class SixRecovery:
             return False
         finally:
             r.recovery = None
+            s.knock_gate = None
+            monitor, s.knock_monitor = s.knock_monitor, None
+            if monitor is not None:
+                monitor.stop()
             self.a.release()
             if (
                 started

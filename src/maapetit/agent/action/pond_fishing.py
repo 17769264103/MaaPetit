@@ -373,6 +373,7 @@ class PondFishing(ABC):
             footprints_vision=None,
             footprints_state=self.footprints,
             cast_strategy_key=self.strategy.key,
+            knock_gate=getattr(self, "knock_gate", None),
         )
 
     def visit(self, pond):
