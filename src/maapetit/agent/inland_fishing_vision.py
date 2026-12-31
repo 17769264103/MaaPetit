@@ -154,6 +154,37 @@ def _normalize_water_for_fish_det(bgr: Frame, *, is_warm_sunset: bool) -> Frame:
     return np.clip(f * 1.42 + 14.0, 0.0, 255.0).astype(np.uint8)
 
 
+def _is_hotspring_pink_water(bgr: Frame, water_mask: Frame | None) -> bool:
+    """Recognize bright pink/magenta hot-spring water from pixels inside the water mask."""
+    if water_mask is None or water_mask.ndim < 2 or water_mask.size == 0 or bgr.ndim != 3:
+        return False
+    h, w = bgr.shape[:2]
+    wm = water_mask if water_mask.shape[:2] == (h, w) else cv2.resize(water_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+    sub_mask = wm[::4, ::4] > 0
+    if int(np.count_nonzero(sub_mask)) < 120:
+        return False
+    pix = bgr[::4, ::4][sub_mask].astype(np.float32)
+    mean_b, mean_g, mean_r = (float(v) for v in pix.mean(axis=0))
+    # Hot-spring water is pink/magenta: red and blue both dominate green, unlike
+    # teal/green ponds, golden sunset water, or neutral bright highlights.
+    return (
+        mean_r > mean_g * 1.06
+        and mean_b > mean_g * 0.90
+        and mean_r + mean_b > mean_g * 2.05
+        and max(mean_b, mean_g, mean_r) > 88.0
+    )
+
+
+def _normalize_hotspring_pink_for_fish_det(bgr: Frame) -> Frame:
+    """Reduce a strong pink cast while lifting local contrast for a fallback fish pass."""
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    lightness, a_channel, b_channel = cv2.split(lab)
+    enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(lightness)
+    a_channel = cv2.addWeighted(a_channel, 0.55, 128, 0.45, 0)
+    b_channel = cv2.addWeighted(b_channel, 0.70, 128, 0.30, 0)
+    return cv2.cvtColor(cv2.merge((enhanced, a_channel, b_channel)), cv2.COLOR_LAB2BGR)
+
+
 @video_annotations.show_fish
 def detect_inland_fish_shadows(
     bgr: Frame,
@@ -169,6 +200,7 @@ def detect_inland_fish_shadows(
     use_inland_seg: bool = True,
     inland_segmenter: InlandSegmenterAI | None = None,
     include_lead_water: bool = False,
+    hotspring_pink_fallback: bool = False,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -213,6 +245,33 @@ def detect_inland_fish_shadows(
     is_warm_sunset, is_dim_night = _classify_water_lighting(bgr, eff_water)
     if eff_water is not None and (is_warm_sunset or is_dim_night):
         norm_bgr = _normalize_water_for_fish_det(bgr, is_warm_sunset=is_warm_sunset)
+        extra_hits = fish_ai.detect(
+            norm_bgr,
+            conf_fish=conf_fish,
+            conf_gold=conf_gold,
+            min_y=65,
+            max_y=eff_max_y,
+            hud_mask=hud_and_land,
+            exclude_xy=exclude_xy,
+            water_mask=eff_water,
+            max_water_dist_px=INLAND_WATER_MAX_DIST_PX,
+            pier_mask=None,
+            player_xy=player_xy,
+        )
+        for eh in extra_hits:
+            dup_idx = next(
+                (i for i, h0 in enumerate(ai_hits) if math.hypot(eh.cx - h0.cx, eh.cy - h0.cy) <= 38.0),
+                None,
+            )
+            if dup_idx is None:
+                ai_hits.append(eh)
+            elif eh.confidence > ai_hits[dup_idx].confidence:
+                ai_hits[dup_idx] = eh
+    elif hotspring_pink_fallback and _is_hotspring_pink_water(bgr, eff_water):
+        # Official hot-spring fish_det is the primary detector. On very bright pink
+        # water, add a chroma-balanced, contrast-lifted pass so low-contrast dark
+        # silhouettes are still considered while keeping all water/HUD filters.
+        norm_bgr = _normalize_hotspring_pink_for_fish_det(bgr)
         extra_hits = fish_ai.detect(
             norm_bgr,
             conf_fish=conf_fish,

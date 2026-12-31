@@ -31,6 +31,33 @@ _RED_COS = np.cos(_RED_THETAS)
 _RED_SIN = np.sin(_RED_THETAS)
 
 
+def _is_hotspring_pink_surface(
+    bgr: Frame, cx: int, cy: int, scale: float, vertical_scale: float
+) -> bool:
+    """Whether the water around a matched bobber is bright pink/magenta hot-spring water."""
+    h, w = bgr.shape[:2]
+    radius_x = max(64, int(round(92.0 * max(scale, 0.8))))
+    radius_y = max(48, int(round(92.0 * max(scale, 0.8) * vertical_scale)))
+    x0, x1 = max(0, cx - radius_x), min(w, cx + radius_x + 1)
+    y0, y1 = max(0, cy - radius_y), min(h, cy + radius_y + 1)
+    if x1 - x0 < 40 or y1 - y0 < 30:
+        return False
+    pix = bgr[y0:y1:4, x0:x1:4].reshape(-1, 3).astype(np.float32)
+    if len(pix) < 80:
+        return False
+    chroma = pix.max(axis=1) - pix.min(axis=1)
+    chosen = pix[chroma > 12.0]
+    if len(chosen) < 80:
+        return False
+    mean_b, mean_g, mean_r = (float(v) for v in chosen.mean(axis=0))
+    return (
+        mean_r > mean_g * 1.06
+        and mean_b > mean_g * 0.90
+        and mean_r + mean_b > mean_g * 2.05
+        and max(mean_b, mean_g, mean_r) > 88.0
+    )
+
+
 class CoastalVision:
     """Stateful template-backed detector for coastal cast reticles and coastline cues."""
 
@@ -39,6 +66,9 @@ class CoastalVision:
         self._bobber_templates: list[tuple[str, float, Frame]] = []
         self._bobber_templates_half: list[tuple[str, float, Frame]] = []
         self._last_bobber_scale: float | None = None
+        # Opt-in only for the ordinary inland pond path. Six-pond/coastal detection
+        # keeps its existing classifier authority.
+        self.hotspring_pink_reticle_fallback = False
         self._load_templates()
 
     def _load_gray(self, filename: str) -> Frame | None:
@@ -220,6 +250,24 @@ class CoastalVision:
         if cls is None:
             return hit_ret
         if cls.label == "none" and cls.confidence >= 0.80:
+            if getattr(self, "hotspring_pink_reticle_fallback", False) and _is_hotspring_pink_surface(
+                bgr, rcx, rcy, scale, vertical_scale
+            ):
+                # The vision classifier was trained before bright hot-spring water.
+                # On pink water it can reject a reticle that template + ring geometry found.
+                if hit_ret is not None:
+                    return hit_ret
+                if score >= 0.80:
+                    self._last_bobber_scale = scale
+                    return CastReticle(
+                        state="miss",
+                        cx=rcx,
+                        cy=rcy,
+                        score=score,
+                        coverage=0.0,
+                        transitions=0,
+                        inner_bright=0,
+                    )
             return None
         if hit_ret is not None:
             if cls.label == "solid" and cls.confidence >= 0.72:

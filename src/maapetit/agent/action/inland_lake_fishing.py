@@ -545,6 +545,12 @@ def run_inland_lake_fishing(
         else fishing_vision
     )
     c_vision = CoastalVision() if coastal_vision is None else coastal_vision
+    # Ordinary inland/pond fishing opts into the hot-spring pink-water reticle
+    # fallback. Six-pond and coastal sessions keep the original classifier path.
+    try:
+        c_vision.hotspring_pink_reticle_fallback = True
+    except (AttributeError, TypeError):
+        pass
     fd_vision = (
         FoodVision(horizontal_scale_fn=lambda: runtime.capture_horizontal_scale)
         if food_vision is None else food_vision
@@ -763,6 +769,7 @@ def run_inland_lake_fishing(
                 use_inland_seg=(inland_seg is not None),
                 inland_segmenter=inland_seg,
                 include_lead_water=direct_pond,
+                hotspring_pink_fallback=True,
             )
 
         detect_fish = _detect_fish_default
@@ -1124,7 +1131,9 @@ def _run_inland_session(
         CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
     )
     adaptive_predict = bool(params.get("cast_aim_adaptive_predict", False))
-    knock_sound_requested = bool(params.get("knock_sound_gate", False))
+    # Ordinary pond fishing defaults to the official hook-knock rod-lift gate,
+    # even when an older saved action payload omits this switch.
+    knock_sound_requested = bool(params.get("knock_sound_gate", True))
     cast_aim_status: dict[str, object] = {}
     max_grid_steps = max(0, int(params.get("max_grid_steps", 0)))
     footprints_vision = CollectionAssistVision() if bool(params.get("auto_claim_footprints", False)) else None
