@@ -1059,18 +1059,32 @@
       "advanced": true,
       "label": "$option.CoastalFishing_IntervalNotify.label",
       "description": "$option.InlandLakeFishing_IntervalNotify.description",
-      "default_case": "No",
+      "default_case": "Yes",
       "cases": [
         {
           "name": "Yes",
           "label": "$option.common.on",
           "option": [
             "InlandLakeFishing_IntervalMinutes"
-          ]
+          ],
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "interval_notify": true
+              }
+            }
+          }
         },
         {
           "name": "No",
-          "label": "$option.common.off"
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "interval_notify": false
+              }
+            }
+          }
         }
       ]
     },
@@ -1086,7 +1100,14 @@
           "verify": "^[1-9][0-9]{0,3}$",
           "pattern_msg": "$option.CoastalFishing_IntervalMinutes.error"
         }
-      ]
+      ],
+      "pipeline_override": {
+        "MaaPetit_InlandLakeFishing": {
+          "custom_action_param": {
+            "interval_minutes": "{minutes}"
+          }
+        }
+      }
     },
     "InlandLakeFishing_NoCatchStop": {
       "type": "input",

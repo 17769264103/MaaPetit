@@ -1053,6 +1053,23 @@ def _track_pond_scans(
 
 
 @star_orders.patrol
+def _interval_report_settings(params: Mapping[str, Any]) -> tuple[bool, int, float]:
+    """Read the pond interval-notification switch and custom minutes (1-9999)."""
+    raw_enabled = params.get("interval_notify", True)
+    if isinstance(raw_enabled, str):
+        enabled = raw_enabled.strip().lower() not in ("", "0", "false", "no", "off")
+    else:
+        enabled = bool(raw_enabled)
+    raw_minutes = params.get("interval_minutes", 30)
+    try:
+        minutes = int(str(raw_minutes).strip())
+    except (TypeError, ValueError):
+        minutes = 30
+    if not 1 <= minutes <= 9999:
+        minutes = 30
+    return enabled, minutes, minutes * 60.0
+
+
 def _run_inland_session(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -1297,8 +1314,9 @@ def _run_inland_session(
             )
         )
 
+        report_enabled, report_minutes, report_interval_s = _interval_report_settings(params)
         report_started_at = task_time.monotonic()
-        report_due_at = report_started_at + 1800.0
+        report_due_at = report_started_at + report_interval_s if report_enabled else None
         report_last_catches = 0
         while not runtime.stopped:
             if max_grid_steps > 0 and patrol.grid_steps >= max_grid_steps:
@@ -1316,26 +1334,32 @@ def _run_inland_session(
                 runtime.log(f"已满足停止条件（{reached_reason}），鱼塘自动钓鱼安全收尾。")
                 break
 
-            report_now = task_time.monotonic()
-            if report_now >= report_due_at:
-                elapsed = max(0.0, report_now - report_started_at)
-                while report_due_at <= report_now:
-                    report_due_at += 1800.0
-                recent_catches = counters.catches - report_last_catches
-                report_last_catches = counters.catches
-                rate = counters.catches * 3600.0 / elapsed if elapsed > 0 else 0.0
-                harvest_summary = format_harvest_summary(
-                    harvest_counts, counters.catches, fish_rarity=tracker.fish_rarity
-                )
-                harvest_note = f"，渔获统计：{harvest_summary}" if harvest_summary else ""
-                eat_note = f"，自动进食 {counters.eats} 次" if counters.eats > 0 else ""
-                runtime.log(
-                    f"【鱼塘半小时汇报】已运行 {int(elapsed) // 3600:02d}:"
-                    f"{(int(elapsed) % 3600) // 60:02d}:{int(elapsed) % 60:02d}，"
-                    f"累计抛竿 {counters.casts} 次，钓获 {counters.catches} 条"
-                    f"（近30分钟 {recent_catches} 条），{rate:.1f} 条/小时，"
-                    f"沿{route_label}走 {patrol.grid_steps} 步{eat_note}{harvest_note}。"
-                )
+            if report_due_at is not None:
+                report_now = task_time.monotonic()
+                if report_now >= report_due_at:
+                    elapsed = max(0.0, report_now - report_started_at)
+                    while report_due_at <= report_now:
+                        report_due_at += report_interval_s
+                    recent_catches = counters.catches - report_last_catches
+                    report_last_catches = counters.catches
+                    rate = counters.catches * 3600.0 / elapsed if elapsed > 0 else 0.0
+                    harvest_summary = format_harvest_summary(
+                        harvest_counts, counters.catches, fish_rarity=tracker.fish_rarity
+                    )
+                    harvest_note = f"，渔获统计：{harvest_summary}" if harvest_summary else ""
+                    eat_note = f"，自动进食 {counters.eats} 次" if counters.eats > 0 else ""
+                    title = (
+                        "鱼塘半小时汇报"
+                        if report_minutes == 30
+                        else f"鱼塘{report_minutes}分钟汇报"
+                    )
+                    runtime.log(
+                        f"【{title}】已运行 {int(elapsed) // 3600:02d}:"
+                        f"{(int(elapsed) % 3600) // 60:02d}:{int(elapsed) % 60:02d}，"
+                        f"累计抛竿 {counters.casts} 次，钓获 {counters.catches} 条"
+                        f"（近{report_minutes}分钟 {recent_catches} 条），{rate:.1f} 条/小时，"
+                        f"沿{route_label}走 {patrol.grid_steps} 步{eat_note}{harvest_note}。"
+                    )
 
             patrol.refresh_lighting()
             frame = runtime.capture()
