@@ -113,11 +113,12 @@ impl Summary {
     ) -> Self {
         Self {
             report: Some(RunReport::new(
-                match mode {
-                    FishingScene::Coast => ReportOutcome::Coastal,
-                    FishingScene::Pond => ReportOutcome::InlandLake,
-                    FishingScene::Bazaar => ReportOutcome::BazaarBridge,
-                },
+                    match mode {
+                        FishingScene::Coast => ReportOutcome::Coastal,
+                        FishingScene::Pond => ReportOutcome::InlandLake,
+                        FishingScene::SixPond => ReportOutcome::SixPond,
+                        FishingScene::Bazaar => ReportOutcome::BazaarBridge,
+                    },
                 run.trigger,
                 start,
                 chrono::Utc::now().timestamp_millis(),

@@ -491,6 +491,9 @@ def _compute_steering_step(
     adaptive_x, adaptive_y = adaptive_lead
     if suppress_micro_probe and isinstance(active, _MicroProbing):
         active = _ApproachTarget(target=target, clamped_streak=0)
+    if getattr(runtime, "six_pond_direct_lock", False) and isinstance(active, _MicroProbing):
+        # Six-pond direct push: never circle around the fish with hex probes.
+        active = _ApproachTarget(target=target, clamped_streak=0)
     dist = math.hypot(target.x + adaptive_x - ret.cx, target.y + adaptive_y - ret.cy)
     in_micro_probe = isinstance(active, _MicroProbing) and ret.state in ("miss", "red")
     start_micro_probe = (
@@ -499,6 +502,7 @@ def _compute_steering_step(
         and dist <= 34.0
         and ret.state in ("miss", "red")
         and not suppress_micro_probe
+        and not getattr(runtime, "six_pond_direct_lock", False)
     )
 
     if in_micro_probe or start_micro_probe:

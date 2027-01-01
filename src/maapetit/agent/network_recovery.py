@@ -308,6 +308,24 @@ def load_network_reconnect_config(
     )
 
 
+def six_pond_network_config(base: NetworkReconnectConfig) -> NetworkReconnectConfig:
+    """Six-pond overnight resilience: keep retrying one outage for hours.
+
+    A single disconnect dialog can persist for minutes while the router or
+    server is unreachable. The guard already re-clicks the same modal within
+    one recovery window; these floors make that window long enough for an
+    overnight outage and allow many separate disconnects per hour.
+    """
+    if not base.enabled:
+        return base
+    return NetworkReconnectConfig(
+        enabled=True,
+        max_retries=max(int(base.max_retries), 100),
+        max_wait_seconds=max(float(base.max_wait_seconds), 43200.0),
+        window_seconds=max(float(base.window_seconds), 3600.0),
+    )
+
+
 def network_reconnect_override_from_mxu_config(config: dict[str, object] | None) -> dict[str, object]:
     """Resolve ``MaaPetit_NetworkReconnect`` custom_action_param from saved MXU ``globalOptionValues``."""
     raw_global = (config or {}).get("globalOptionValues")
@@ -901,6 +919,7 @@ class NetworkReconnectGuard:
         # Always hold Alt when clicking the disconnect dialog so a locked 3D camera cursor never
         # swallows the first click and every reconnect click is strictly counted against max_retries.
         last_modal_click_at = now
+        reclick_count = 0
         runtime.click(modal.click_xy[0], modal.click_xy[1], post_delay=0.65, hold_alt=True)
         last_title_click_at = -1e9
         title_click_attempts = 0
@@ -936,22 +955,15 @@ class NetworkReconnectGuard:
             if modal_again is not None:
                 ready_streak = 0
                 if (now - last_modal_click_at) >= 2.2:
-                    self._prune_window(now)
-                    if len(self._retry_timestamps) >= self._config.max_retries:
-                        return self._fail(
-                            runtime,
-                            "too_many_disconnects",
-                            "network_disconnect_limit",
-                            f"短时间内连续出现网络波动/断线超过 {self._config.max_retries} 次，已放弃重连并报错停止。",
-                            frame=curr,
-                            retries=len(self._retry_timestamps) + 1,
+                    # Re-clicking the same persistent dialog belongs to the
+                    # current outage; do not count it as a new disconnect.
+                    reclick_count += 1
+                    if reclick_count <= 2 or reclick_count % 15 == 0:
+                        runtime.log(
+                            f"网络仍未恢复，继续点击「重新连接」"
+                            f"（本次断网已重试点击 {reclick_count + 1} 次，"
+                            f"最长等待 {int(round(max_wait_s))} 秒）……"
                         )
-                    self._retry_timestamps.append(now)
-                    attempt_no = len(self._retry_timestamps)
-                    runtime.log(
-                        f"重连期间再次出现网络波动/断线弹窗，继续尝试「重新连接」"
-                        f"（短时间第 {attempt_no}/{self._config.max_retries} 次）……"
-                    )
                     last_modal_click_at = now
                     runtime.click(
                         modal_again.click_xy[0],

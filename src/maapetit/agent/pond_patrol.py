@@ -146,14 +146,21 @@ class PondPatrol:
             return "停步复核未匹配原鱼影"
         target = selected[0]
         unique = len(self.tracks) == len(fishes) == 1 and fishes[0] is live
-        if target.source is not None and snap_radius is not None:
+        if snap_radius is not None:
             # Ignore other schools outside the aiming engine's full zoom
             # search radius. Never infer a velocity across competing matches.
+            ref_xy = target.source if target.source is not None else target.xy
             candidates = [f for f in fishes if f.is_gold == target.gold
-                          and math.dist(target.xy, (f.cx, f.cy)) <= snap_radius]
+                          and math.dist(ref_xy, (f.cx, f.cy)) <= snap_radius]
             origins = [t for t in self.tracks if t.gold == live.is_gold
                        and math.dist(t.xy, (live.cx, live.cy)) <= snap_radius]
-            unique = (len(candidates) == len(origins) == 1 and candidates[0] is live and origins[0] is target)
+            snap_unique = (
+                len(candidates) == len(origins) == 1
+                and candidates[0] is live
+                and origins[0] is target
+            )
+            if target.source is not None or snap_unique:
+                unique = snap_unique
         if target.source is not None and unique:
             if target.velocity is None:
                 motion.resting_s = target.resting_s

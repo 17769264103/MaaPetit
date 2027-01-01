@@ -1330,6 +1330,12 @@ RED_LINE_ROI = (80, 100, 1120, 480)
 BITE_SCALES = (0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30)
 BITE_CC_THRESHOLD = 0.78
 BITE_SQ_THRESHOLD = 0.70
+# The 0.72x template is small enough to match bright golden water glints in
+# daytime glare. Real bite icons at this size still correlate very strongly,
+# so require a tighter shape+color match before lifting the rod.
+BITE_SMALL_SCALE_MAX = 0.72
+BITE_SMALL_CC_THRESHOLD = 0.90
+BITE_SMALL_SQ_THRESHOLD = 0.86
 ASSIST_DIM_ROD_BITE_CC_THRESHOLD = 0.90
 ASSIST_DIM_ROD_BITE_SQ_THRESHOLD = 0.92
 
@@ -1818,16 +1824,19 @@ class FishingVision:
             th, tw = tpl.shape[:2]
             if sh < th or sw < tw:
                 continue
+            small = scale <= BITE_SMALL_SCALE_MAX + 1e-6
+            cc_threshold = BITE_SMALL_CC_THRESHOLD if small else BITE_CC_THRESHOLD
+            sq_threshold = BITE_SMALL_SQ_THRESHOLD if small else BITE_SQ_THRESHOLD
             cc_map = cv2.matchTemplate(sub, tpl, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, max_loc = cv2.minMaxLoc(cc_map)
             cc_score = float(max_val)
-            if cc_score < BITE_CC_THRESHOLD:
+            if cc_score < cc_threshold:
                 continue
             lx, ly = int(max_loc[0]), int(max_loc[1])
             patch = sub[ly : ly + th, lx : lx + tw]
             sq_val = float(cv2.matchTemplate(patch, tpl, cv2.TM_SQDIFF_NORMED)[0, 0])
             sq_score = 1.0 - sq_val
-            if sq_score < BITE_SQ_THRESHOLD:
+            if sq_score < sq_threshold:
                 continue
             if best is None or cc_score > best.cc_score:
                 best = BiteHit(

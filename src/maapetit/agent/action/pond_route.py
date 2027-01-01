@@ -136,6 +136,24 @@ class Patrol(ABC):
                 "cal_arrived",
                 "cal_transfer",
                 "movement_release",
+                # Navigation diagnostics: camera turn measurements, heading
+                # trims and departure state. Kept in route.log even when
+                # detailed six_debug tracing is off so a failed walk can be
+                # diagnosed from the measured yaw instead of guesswork.
+                "rotation",
+                "yaw",
+                "trim",
+                "depart",
+                "finish_right",
+                "turn_retry",
+                "reel_next",
+                "corner_retry",
+                "corner_backout",
+                "cal_yaw",
+                "cal_sweep",
+                "verify_reject",
+                "angle_retry",
+                "transit",
             }
         ):
             return
@@ -209,41 +227,58 @@ class Patrol(ABC):
     def turn(self, deg):
         im, a = self.read()
         remaining = deg + a
-        # The grid gives fine angle. Polar correlation resolves whole grid sectors.
+        # Closed loop with small steps. The in-game camera eases toward the
+        # requested yaw; a single huge burst followed by an early read only
+        # sees part of the rotation. Treating that partial motion as the full
+        # 90 degrees made the patrol walk while the camera was still turning
+        # (diagonally into a pond bank). Each step waits for the view to settle
+        # and measures the real grid yaw change instead of assuming it.
         stalled = 0
         probe_x = probe_angle = 0
         no_motion = 0
-        for _ in range(52):
+        for _ in range(96):
             if abs(remaining) < 0.80:
                 return im
             if self.ppd is None:
                 dx = math.copysign(min(50, abs(remaining) * 6), remaining)
             else:
-                cap = (
-                    min(260, 18 * self.ppd)
-                    if self.scale_samples < 2
-                    else min(1560, 72 * self.ppd)
-                )
+                # Up to ~43 degrees per step: a quarter turn completes in
+                # three steps instead of four while the mod-90 grid lift
+                # stays unambiguous (predicted step < 45 degrees).
+                cap = max(24.0, min(800.0, 43.0 * self.ppd))
                 dx = np.clip(remaining * self.ppd, -cap, cap)
             dx = int(round(dx))
-            prev = polar(im)
             self.burst(dx)
-            self.rt.sleep(0.094 if abs(dx) > 260 else 0.072)
+            self.rt.sleep(0.20 if abs(dx) > 400 else (0.15 if abs(dx) > 160 else 0.10))
             im, b = self.read()
-            change, quality = shift(prev, polar(im))
             predicted = dx / (self.ppd or 8)
-            self.event(f"rotation estimate {change} quality={quality:.3f}")
-            # Small apparent changes from shimmering water must not count as a camera response.
-            no_motion = (
-                no_motion + 1 if change == 0 and quality > 0.94 and abs(dx) >= 20 else 0
-            )
-            if no_motion >= 5 and abs(remaining) > 2:
-                raise Lost("连续五次转向后场景未转动，请确认游戏在前台且已锁定鼠标")
-            if quality < 0.27 or abs(change - predicted) > 22:
-                change = predicted
-            delta = unwrap(a, b, change, self.grid_period)
+            raw = a - b
+            delta = raw + self.grid_period * round((predicted - raw) / self.grid_period)
+            # Measured rotation this step. Grid yaw is modulo 90; lift the
+            # raw (a - b) to the branch nearest the expected step. This never
+            # invents a 90 degree turn when the camera did not actually move.
+            settled = True
+            if abs(delta - predicted) > 3.5:
+                # Camera was still easing (or did not follow the input):
+                # re-read until two consecutive yaw samples agree.
+                settled = False
+                for _wait in range(4):
+                    self.rt.sleep(0.04)
+                    probe = self.capture()
+                    nb = self._yaw(probe)
+                    if nb is None:
+                        continue
+                    if abs(((nb - b) + 45.0) % 90.0 - 45.0) <= 0.45:
+                        im, b = probe, nb
+                        settled = True
+                        break
+                    im, b = probe, nb
+                raw = a - b
+                delta = raw + self.grid_period * round((predicted - raw) / self.grid_period)
             self.event(
-                f"yaw {a:.2f} -> {b:.2f} dx={dx} delta={delta:.2f} left={remaining - delta:.2f}"
+                f"yaw {a:.2f} -> {b:.2f} dx={dx} delta={delta:.2f} "
+                f"predicted={predicted:.2f} left={remaining - delta:.2f} "
+                f"settled={int(settled)}"
             )
             probe_x += dx
             probe_angle += delta
@@ -272,6 +307,11 @@ class Patrol(ABC):
         if abs(remaining) > 1.6:
             raise Lost("镜头校准未收敛")
         return im
+
+    def _yaw(self, frame):
+        """Grid yaw of a captured frame, or None when no reliable reading."""
+        measure = getattr(self, "measure", None)
+        return measure(frame) if measure is not None else None
 
 
 @agent_action("maapetit.pond_route")

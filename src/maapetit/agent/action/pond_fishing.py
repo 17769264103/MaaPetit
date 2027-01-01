@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action import inland_lake_fishing as lake
+from maapetit.agent import network_recovery as net_recovery
 from maapetit.agent.action.pond_aim import aim_options
 from maapetit.agent.action.pond_route import Lost, PondAborted
 from maapetit.agent.action.pond_scan import marginal, shadow
@@ -84,6 +85,10 @@ class PondFishing(ABC):
             horizontal_scale_fn=lambda: rt.capture_horizontal_scale,
         )
         self.cv = lake.CoastalVision()
+        # Normal ponds and six-pond fishing share this detector. Enable the
+        # daytime glare fallback for both; coastal tasks stay untouched and
+        # the fallback itself is gated to bright/low-saturation frames only.
+        self.cv.pond_daylight_reticle_fallback = True
         self.food = lake.FoodVision(
             horizontal_scale_fn=lambda: rt.capture_horizontal_scale
         )
@@ -95,7 +100,12 @@ class PondFishing(ABC):
             raise Lost("缺少咬钩或落点识别模板")
         if self.auto_eat and not self.food.ready:
             raise Lost("自动进食所需模板不可用")
-        self.guard = lake.NetworkReconnectGuard.from_context(rt.context, params=params)
+        guard_config = net_recovery.load_network_reconnect_config(
+            rt.context, params=params
+        )
+        self.guard = net_recovery.NetworkReconnectGuard(
+            net_recovery.six_pond_network_config(guard_config)
+        )
         self.count = lake._SessionCounters()
         self.harvest = Counter()
         self.skip = []

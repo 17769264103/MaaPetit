@@ -96,7 +96,7 @@ def test_recover_crossing_backs_out_before_resuming_forward(monkeypatch):
     route.capture = Mock(return_value=np.zeros((720, 1280, 3), np.uint8))
     events = []
     route.adapter.release = Mock(side_effect=lambda: events.append("release"))
-    route.back_out_from_corner = Mock(side_effect=lambda: events.append("backout"))
+    route.back_out_from_corner = Mock(side_effect=lambda *a, **k: events.append("backout"))
     route.keep_running = Mock(side_effect=lambda: events.append("keep_running"))
     monkeypatch.setattr(six.fv, "is_idle_hud", lambda vision, frame: True)
     monkeypatch.setattr(six, "pair_grid", lambda frame: 0.0)
@@ -126,7 +126,7 @@ def test_advance_backs_out_when_forward_is_steady_at_wall(monkeypatch):
     route.capture = Mock(return_value=frame)
     route.verify = Mock(return_value=False)
     route.recover_crossing = Mock(return_value=False)
-    route.back_out_from_corner = Mock(side_effect=lambda: events.append("backout"))
+    route.back_out_from_corner = Mock(side_effect=lambda *a, **k: events.append("backout"))
     route.adapter.wait = Mock(
         side_effect=lambda *a, **k: clock.__setitem__(0, clock[0] + 0.5)
     )
@@ -162,7 +162,7 @@ def test_seek_backs_out_after_blocked_walk_before_turning(monkeypatch):
     route.burst = Mock()
     route.ppd = 18.75
     events = []
-    route.back_out_from_corner = Mock(side_effect=lambda: events.append("backout"))
+    route.back_out_from_corner = Mock(side_effect=lambda *a, **k: events.append("backout"))
     route.turn = Mock(side_effect=lambda deg: events.append(("turn", deg)))
     monkeypatch.setattr(six, "pair_grid", lambda image: 0.0)
 

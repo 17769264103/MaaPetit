@@ -26,6 +26,12 @@ const INTERVAL_NOTIFY_SPECS = [
     mode: 'inland_lake' as const,
   },
   {
+    taskName: 'six_fishing',
+    toggleKey: 'SixFishing_IntervalNotify',
+    minutesKey: 'SixFishing_IntervalMinutes',
+    mode: 'six_ponds' as const,
+  },
+  {
     taskName: 'fishing_bazaar_bridge',
     toggleKey: 'BazaarFishing_IntervalNotify',
     minutesKey: 'BazaarFishing_IntervalMinutes',

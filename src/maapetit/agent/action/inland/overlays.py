@@ -373,6 +373,10 @@ def _guard_patrol_frame(
             patrol.restore_pitch_quick(runtime, adapter)
             _reset_patrol_after_overlay(patrol, state)
             skip_zones.clear()
+            try:
+                runtime.network_recovered_at = action.task_time.monotonic()
+            except Exception:
+                pass
             return ("continue", frame)
         case NetworkFatal(message=msg):
             counters.stop_reason = msg

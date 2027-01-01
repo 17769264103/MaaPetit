@@ -43,7 +43,9 @@ from maapetit.agent.task_control import FocusLost, TaskStopped
 # Six-pond uses the ordinary pond hook-knock audio gate with a 5 s window
 # after the bobber lands. Vision bite timeout remains the 14/20 s fallback.
 KNOCK_SILENCE_SECONDS = 5.0
-SIX_POND_RELEASE_TOLERANCE_PX = 24.0
+# Fixed six-pond views: releasing on a solid lock within 32 px avoids a full
+# recenter/micro-sweep cycle when the fish keeps moving; >32 px still recenters.
+SIX_POND_RELEASE_TOLERANCE_PX = 32.0
 
 
 def six_water_segmenter():
@@ -139,7 +141,16 @@ def _six_cast_priority_key(fish, *, prioritize_gold):
 def landmark(station, frame):
     """Near-bank foam measured on the two recorded laps at 1280 x 720."""
     h, s, v = cv2.split(cv2.cvtColor(frame[180:500, 260:740], cv2.COLOR_BGR2HSV))
-    foam = (v > 137) & (((h >= 76) & (h <= 125) & (s < 186)) | (s < 58))
+    # Strong daylight turns the raised-pond waterfall pink/lilac (e.g.
+    # H~154, S~90, V~210). The old strict low-saturation test missed the
+    # double-pond centre divider completely and let a1 look like a single
+    # bank. Accept bright pastel foam for double stations only.
+    # Single banks in afternoon sun: the horizontal near-bank foam reads
+    # pink/lilac (e.g. H~130-141, S~100-120, V~170-190) instead of low
+    # saturation white, so accept the same bright pastel range there too.
+    # A double-station view is rejected separately by verify()'s water mask.
+    pale = (s < 115) if station.double else (s < 140)
+    foam = (v > 137) & (((h >= 76) & (h <= 125) & (s < 186)) | pale)
     if station.double:
         # Water drops vertically near x=600. It must reach the near bank,
         # even if the camera has already picked up the far end of the lane.
@@ -327,7 +338,10 @@ def bank_pose(station, frame, yaw, corner=None):
     else:
         roi = frame[422:484, 280:545]
     h, s, v = cv2.split(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV))
-    wet = (v > 137) & (((h >= 76) & (h <= 125) & (s < 186)) | (s < 58))
+    wet = (v > 137) & (
+        ((h >= 76) & (h <= 125) & (s < 186))
+        | (s < (115 if station.double else 140))
+    )
     if station.double:
         cols = np.flatnonzero(wet.mean(0) > 0.4)
         if len(cols) >= 7:
@@ -1026,6 +1040,16 @@ class CastInputs:
         self.prime = True
 
 
+def _six_cast_inputs(route, pond, cast_vision=None, *, fv=None, missing_reticle=0):
+    """Direct six-pond cast: no fixed horizontal pre-move before the first push."""
+    inputs = CastInputs(route, pond)
+    inputs.cast_vision = cast_vision
+    inputs.pre_move = False
+    if missing_reticle and pond and pond.endswith("2") and cast_vision is not None:
+        inputs.retry_vision = (fv, cast_vision, missing_reticle)
+    return inputs
+
+
 class UnclearWater(Lost):
     """Only a failed water/pose observation can be retried as a visual dropout."""
 
@@ -1254,15 +1278,11 @@ class SixReel:
             or 0 not in s.adapter.buttons
         ):
             return
-        # Up to two native camera chunks per capture; the red-line loop
-        # keeps running and the movement keys remain owned by the route.
-        dx = min(2 * TURN_CHUNK, self.goal - self.sent)
-        r.burst(dx)
-        self.sent += dx
-        self.last_send = time.monotonic()
-        r.event(f"reel_right pond={self.pond} dx={dx} sent={self.sent}/{self.goal}")
-        if self.sent == self.goal:
-            self.finished = True
+        # Never pre-turn during the catch animation. The game may consume only
+        # part of a mouse delta while the animation/lock is easing; treating
+        # those chunks as a completed 90° turn leaves the character facing a
+        # wall. The patrol always performs one closed-loop turn at departure.
+        self.finished = True
 
 
 # Long-run, per-pool gains with independent device calibration.
@@ -1438,6 +1458,29 @@ class PoolTracker(lake.CoastalAdaptiveTracker):
             )
 
 
+def _pool_trackers_for_strategy(strategy, event):
+    """Per-pond flick learners are shared by direct and predictive quick aim."""
+    if getattr(strategy, "key", None) in ("flick_cast", "predictive_flick"):
+        return {n: PoolTracker(n, event) for n in "123"}
+    return {}
+
+
+def _configure_six_strategy(strategy, event):
+    """Preserve the chosen strategy and attach per-pond learners when needed."""
+    return strategy, _pool_trackers_for_strategy(strategy, event)
+
+
+def _strategy_startup_messages(strategy, has_pool_trackers):
+    key = getattr(strategy, "key", "predictive_flick")
+    label = getattr(strategy, "label_zh", key)
+    event = f"pond_motion pools=1,2,3 strategy={key}"
+    if has_pool_trackers:
+        log = f"1、2、3 号池均使用{label}，各池独立学习。"
+    else:
+        log = f"1、2、3 号池均使用{label}。"
+    return event, log
+
+
 class SixFishing(PairFishing):
     patrol_name = "six_ponds"
     label = "双排六池钓鱼"
@@ -1449,6 +1492,7 @@ class SixFishing(PairFishing):
     def __init__(self, route, task_id):
         super().__init__(route, task_id)
         self.cv = SixCastVision(self.cv, self.fv, self.rt)
+        self.rt.six_pond_direct_lock = True
         # Opt-in auto claim of Loomi Footprints with the same strategies as
         # ordinary pond fishing. Only loaded when explicitly enabled.
         self.footprints = lake.HudFootprintsClaimState.from_params(route.params)
@@ -1461,12 +1505,12 @@ class SixFishing(PairFishing):
                 )
         self.per_visit = 0
         self.pool_trackers = {}
-        # Map existing six-pond queues to the same strategy as new queues.
-        if self.strategy.key in ("flick_cast", "predictive_flick"):
-            self.strategy = lake.resolve_inland_cast_strategy("predictive_flick")
-            self.pool_trackers = {
-                n: PoolTracker(n, lambda msg: self.route.event(msg)) for n in "123"
-            }
+        # Keep the selected direct/predictive strategy. Legacy options still
+        # map to predictive_flick in PondRoute.json before reaching here;
+        # newer direct_flick_cast passes flick_cast through unchanged.
+        self.strategy, self.pool_trackers = _configure_six_strategy(
+            self.strategy, lambda msg: self.route.event(msg)
+        )
         self.motion_key = None
         for tracker in self.pool_trackers.values():
             tracker.start_pond_patrol()
@@ -1507,9 +1551,11 @@ class SixFishing(PairFishing):
         # Low snow-bank fish can hide the landing reticle beyond three nudges;
         # keep trying upward reveal and clipped-red recovery until cancelled.
         self.rt.six_pond_extra_unhide = True
-        if self.pool_trackers:
-            self.route.event("pond_motion pools=1,2,3 strategy=predictive_flick")
-            self.rt.log("1、2、3 号池均使用预判快瞄，各池独立学习。")
+        event, message = _strategy_startup_messages(
+            self.strategy, bool(self.pool_trackers)
+        )
+        self.route.event(event)
+        self.rt.log(message)
         self.route.event(f"travel_food enabled={int(bool(self.food_watch))} below=7")
         self.route.event(
             f"bite_mode fast={int(self.fast_bite)} supported={int(self.supports_fast_bite)}"
@@ -1595,7 +1641,19 @@ class SixFishing(PairFishing):
 
     def check_hud(self):
         began = perf_counter()
+        recovery_before = getattr(self.rt, "network_recovered_at", 0.0)
         frame = super().check_hud()
+        if getattr(self.rt, "network_recovered_at", 0.0) != recovery_before:
+            # A night outage reconnects back into the 3D world at the same
+            # station; discard stale previews and re-establish the top-down
+            # six-pond view before the next cast.
+            self.forget_target()
+            self.route.top()
+            if self.route.hold_generation is not None:
+                self.route.keep_running()
+            fresh = self.rt.capture()
+            if fresh is not None:
+                frame = fresh
         if getattr(self, "rod_check_due", False):
             self.rod_check_due = False
             self.route.check_motion()
@@ -1731,16 +1789,13 @@ class SixFishing(PairFishing):
 
     def cast_setup(self, frame):
         _, opts = super().cast_setup(frame)
-        inputs = CastInputs(self.route, self.pond)
-        inputs.cast_vision = getattr(self, "cv", None)
-        inputs.pre_move = not getattr(self, "missing_reticle", 0)
-        if (
-            not inputs.pre_move
-            and self.pond
-            and self.pond.endswith("2")
-            and hasattr(self, "cv")
-        ):
-            inputs.retry_vision = (self.fv, self.cv, self.missing_reticle)
+        inputs = _six_cast_inputs(
+            self.route,
+            self.pond,
+            getattr(self, "cv", None),
+            fv=self.fv,
+            missing_reticle=getattr(self, "missing_reticle", 0),
+        )
         if self.supports_fast_bite:
             opts["fast_bite"] = self.fast_bite
         opts["wrap_aim_scan"] = inputs.begin_aim
@@ -2341,7 +2396,7 @@ class EfficiencyMeter:
 class SixRecovery:
     """Keep one fishing session and its counters across interrupted visits and crossings."""
 
-    MAX_STALLED_RETRIES = 5
+    MAX_STALLED_RETRIES = 8
 
     def __init__(self, fishing):
         self.s = fishing
@@ -2625,7 +2680,7 @@ class SixRecovery:
         # Forward may be blocked by the raised pond wall or a snow corner.
         # Step back once before polling the four directions so the next walk
         # does not start from inside the same wall corner.
-        r.back_out_from_corner()
+        r.back_out_from_corner(strafe=1 if self.failures % 2 == 0 else -1)
         for i in range(4):
             frame = self.idle_frame(0.16)
             if self.confirm(frame):
@@ -2697,7 +2752,7 @@ class SixRecovery:
                         raise PondAborted(
                             f"连续 {self.MAX_STALLED_RETRIES} 次恢复仍无进展，已停止。最后原因：{exc}"
                         ) from exc
-                    delay = min(8.0, 0.6 * self.failures)
+                    delay = min(4.0, 0.4 * self.failures)
                     r.event(
                         f"recovery attempt={self.failures} delay={delay:.1f} error={type(exc).__name__} {exc}"
                     )
@@ -2998,19 +3053,25 @@ class SixPatrol(Patrol):
         self.event(f"sprint want={int(want)} verified={int(verified)}")
         return verified
 
-    def back_out_from_corner(self, seconds=CORNER_BACKOUT_SECONDS):
-        """Take one short backward step to clear a wall/snow corner before retrying."""
+    def back_out_from_corner(self, seconds=CORNER_BACKOUT_SECONDS, *, strafe=0):
+        """Back out, then optionally sidestep so retrying does not hit the same wall."""
         self.check_motion()
         self.movement_keys.close()
         self.check_motion()
-        self.event(f"corner_backout seconds={seconds:.2f}")
+        self.event(f"corner_backout seconds={seconds:.2f} strafe={strafe}")
         with self.rt.pressed_keys(["backward"]) as keys:
             self.check_motion()
             keys.wait(seconds, restore=False)
         self.check_motion()
+        if strafe:
+            key = "right" if strafe > 0 else "left"
+            with self.rt.pressed_keys([key]) as keys:
+                self.check_motion()
+                keys.wait(0.20, restore=False)
+            self.check_motion()
         self.rt.sleep(CORNER_BACKOUT_SETTLE_S)
 
-    def verify(self, station, frame):
+    def verify(self, station, frame, *, require_corner=False):
         self.verified = None
         if self.seg is None:
             return False
@@ -3028,13 +3089,39 @@ class SixPatrol(Patrol):
             and bank_edges(frame, station, mark)
         )
         mask = None
+        water = None
+        if not station.double:
+            # A single-bank station shares the white-corner geometry with
+            # double stations and, under strong sun, the pink foam masks can
+            # fire on a double-pond frame too. Confirm the right-hand side is
+            # not a second pond before accepting a2/b2.
+            seg = self.seg.segment(frame, refine_white_line_cv=False)
+            mask = seg.water_mask if seg is not None else None
+            water = water_fractions(mask, station)
+            if not valid_water(station, water):
+                if require_corner or getattr(self.rt, "six_debug", None) is not None:
+                    self.event(
+                        f"verify_water_wait station={station.name} yaw={yaw:.2f} "
+                        f"landmark={mark} left={water[0]:.1%} right={water[1]:.1%}"
+                    )
+                return False
+        if require_corner and not strong:
+            # Startup must never trust the water-only fallback: at a nearby
+            # wall corner it can look like a valid pond and send the walk into
+            # the bank. Find the white corner and bank edges before moving.
+            self.event(
+                f"verify_reject station={station.name} yaw={yaw:.2f} "
+                f"landmark={mark} corner={corner}"
+            )
+            return False
         if strong:
             detail = "pose=edges"
         else:
             # Weak/occluded landmarks retain the previous water safety check.
-            seg = self.seg.segment(frame, refine_white_line_cv=False)
-            mask = seg.water_mask if seg is not None else None
-            water = water_fractions(mask, station)
+            if mask is None:
+                seg = self.seg.segment(frame, refine_white_line_cv=False)
+                mask = seg.water_mask if seg is not None else None
+                water = water_fractions(mask, station)
             if not valid_water(station, water):
                 if getattr(self.rt, "six_debug", None) is not None:
                     self.event(
@@ -3198,6 +3285,11 @@ class SixPatrol(Patrol):
             return None
         right = white_corner(frame)
         if centered(ROUTE[1], right):
+            if landmark(ROUTE[0], frame) is not None:
+                # The centre waterfall belongs to a double-pond station;
+                # never relabel a1/b1 as the single bank a2 just because the
+                # white corner matches the shared single-bank template.
+                return None
             if abs(right.yaw - yaw) > 2.5 or not self.verify(ROUTE[1], frame):
                 return None
             return 0
@@ -3290,9 +3382,12 @@ class SixPatrol(Patrol):
     def stand(self, pond):
         self.seed = None
         self.turn(0)
+        strict = self.hold_generation is None
         for i in range(4):
             frame = self.capture()
-            if self.verify(self.station, frame) or (i == 1 and self.realign(frame)):
+            if self.verify(self.station, frame, require_corner=strict) or (
+                not strict and i == 1 and self.realign(frame)
+            ):
                 self.seed = self.verified
                 self.trusted_leg = self.leg
                 self.event(f"ready {self.station.name}", f"ready_{self.station.name}")
@@ -3329,7 +3424,7 @@ class SixPatrol(Patrol):
             ):
                 hits = 0
                 continue
-            if self.verify(self.station, fresh):
+            if self.verify(self.station, fresh, require_corner=strict):
                 hits += 1
                 if hits >= 2:
                     if running:
@@ -3340,7 +3435,7 @@ class SixPatrol(Patrol):
                     return
                 continue
             hits = 0
-            if self.recover_single(fresh, generation):
+            if not strict and self.recover_single(fresh, generation):
                 return
             if i == 1:
                 self.top()
@@ -3368,7 +3463,31 @@ class SixPatrol(Patrol):
     def finish_right(self):
         plan, self.pending_right = self.pending_right, None
         if plan is None or not plan.sent:
+            # turn(90) already targets the next grid quadrant from the live
+            # yaw (remaining = 90 + a), so an aiming pan is absorbed into the
+            # same right turn. Calling turn(0) first only added a redundant
+            # capture pair before every departure.
             self.turn(90)
+            # Safety: a right turn must change the view away from the origin
+            # station. If the camera ignored the input, do not walk into the
+            # pond bank; retry once and then stop with a clear reason.
+            for attempt in range(2):
+                frame = self.capture()
+                yaw = pair_grid(frame)
+                still_origin = (
+                    yaw is not None
+                    and abs(yaw) < 4
+                    and self.verify(self.station, frame, require_corner=True)
+                )
+                if not still_origin:
+                    break
+                self.event(
+                    f"turn_retry origin={self.station.name} yaw={yaw:.2f} attempt={attempt + 1}"
+                )
+                if attempt == 0:
+                    self.turn(90)
+                else:
+                    raise Lost("转向后视角未变化，请确认鼠标已锁定游戏")
             return
         if plan.generation != self.adapter.generation or plan.leg != self.leg:
             raise Lost("提前转向后控制状态发生变化")
@@ -3388,7 +3507,7 @@ class SixPatrol(Patrol):
         )
         self.turn(turn)
 
-    def recover_crossing(self, frame, dest):
+    def recover_crossing(self, frame, dest, *, strafe=1):
         """One bounded recovery. No repeated quarter-turn and no blind menu input."""
         vision = self.fishing_vision
         if vision is None:
@@ -3400,13 +3519,12 @@ class SixPatrol(Patrol):
         for _ in range(13):
             self.check_motion()
             idle = fv.is_idle_hud(vision, frame)
-            # An idle HUD and a small residual yaw are required before
-            # restoring the original direction. Normal arrival checks still apply.
-            yaw = pair_grid(frame) if idle else None
-            steady = steady + 1 if yaw is not None and abs(yaw) <= 12 else 0
+            # Backing out only needs a settled idle HUD. A large residual yaw
+            # after a wall hit is corrected by the leg loop's trim step.
+            steady = steady + 1 if idle else 0
             if steady >= 2:
                 self.check_motion()
-                self.back_out_from_corner()
+                self.back_out_from_corner(strafe=strafe)
                 self.keep_running()
                 self.rt.log(f"前往 {dest.name} 途中受阻，已小步后退脱困并继续前进。")
                 return True
@@ -3448,6 +3566,9 @@ class SixPatrol(Patrol):
         previous = None
         backouts = 0
         steady = 0
+        transit_next = 0.38
+        transit_shots = []
+        shot_at = (0.40, 0.62, 0.85, 1.10, 1.40, 1.80, 2.40)
         previous_sample = None
         sprint_misses = 0
         sprint_retries = 0
@@ -3461,6 +3582,36 @@ class SixPatrol(Patrol):
             frame = self.capture()
             self.check_motion()
             elapsed = time.monotonic() - start
+            if elapsed >= transit_next and self.seg is not None:
+                # Temporary实机定位：记录前进途中到达检查所需的姿态指标和
+                # 原始画面，确认 a2 到岸为什么没有被 verify 识别。
+                transit_next = elapsed + 0.24
+                tyaw = pair_grid(frame)
+                tcorner = white_corner(frame)
+                tmark = landmark(dest, frame)
+                tpose = (
+                    bank_pose(dest, frame, tyaw, tcorner)
+                    if tyaw is not None
+                    else None
+                )
+                self.event(
+                    f"transit target={dest.name} t={elapsed:.2f} "
+                    f"yaw={None if tyaw is None else round(tyaw, 2)} "
+                    f"corner={tcorner} landmark={tmark} pose={tpose} "
+                    f"centered={None if tcorner is None else centered(dest, tcorner)}"
+                )
+                if len(transit_shots) < len(shot_at) and elapsed >= shot_at[len(transit_shots)]:
+                    transit_shots.append(elapsed)
+                    try:
+                        ok, encoded = cv2.imencode(".png", frame)
+                        if ok:
+                            name = (
+                                f"walk_{dest.name}_{len(transit_shots):02d}_"
+                                f"{elapsed:.2f}.png"
+                            )
+                            (self.folder / name).write_bytes(encoded.tobytes())
+                    except (OSError, ValueError, cv2.error):
+                        pass
             if self._sprint_hud_ok:
                 # The game can drop sprint mid-leg (stamina, obstacle or a
                 # touch on the run toggle). One check per captured frame is
@@ -3487,7 +3638,9 @@ class SixPatrol(Patrol):
                                 f"sprint_lost target={dest.name} elapsed={elapsed:.2f}"
                             )
             if elapsed > deadline:
-                if retry_used or not self.recover_crossing(frame, dest):
+                if retry_used or not self.recover_crossing(
+                    frame, dest, strafe=1 if backouts % 2 == 0 else -1
+                ):
                     raise Lost(f"前往 {dest.name} 超时，未确认到岸")
                 retry_used = True
                 deadline = time.monotonic() - start + (4.5 if dest.double else 2.5)
@@ -3499,17 +3652,20 @@ class SixPatrol(Patrol):
             if self.recovery is not None:
                 self.recovery.watch(frame)
             yaw = pair_grid(frame)
-            if yaw is None or abs(yaw) > 12:
-                hits = 0
-                continue
-            if abs(yaw) > 1.3 and elapsed >= next_trim:
-                self.burst(round(yaw * self.ppd))
+            if yaw is not None and abs(yaw) > 1.3 and elapsed >= next_trim:
+                delta = max(-25.0, min(25.0, yaw))
+                self.burst(round(delta * self.ppd))
                 self.event(f"trim target={dest.name} yaw={yaw:.2f}")
                 trims += 1
                 next_trim = elapsed + 0.32
                 hits = 0
-                continue
-            if crossing and elapsed < earliest and abs(yaw) <= 1.3:
+                # Small residual yaw: retry after the trim. Large yaw still
+                # enters the stall check below so a wall corner can back out.
+                if abs(yaw) <= 12.0:
+                    continue
+            if yaw is None:
+                hits = 0
+            if crossing and yaw is not None and elapsed < earliest and abs(yaw) <= 1.3:
                 window = time.monotonic() - moving_at
                 if 0.06 <= window < 1.25:
                     paused = crossing.crossing_food(frame, allow_eat=True)
@@ -3520,7 +3676,7 @@ class SixPatrol(Patrol):
                         hits = 0
                         continue
             if elapsed < earliest or not self.verify(dest, frame):
-                if elapsed >= earliest and backouts < 2:
+                if elapsed >= earliest and backouts < 4:
                     sample = (
                         frame[520:692:4, 410:1030:4]
                         if isinstance(frame, np.ndarray)
@@ -3544,12 +3700,15 @@ class SixPatrol(Patrol):
                     previous_sample = None if sample is None else sample.copy()
                     if steady >= CORNER_STEADY_FRAMES:
                         self.check_motion()
-                        self.back_out_from_corner()
+                        side = 1 if backouts % 2 == 0 else -1
+                        self.back_out_from_corner(strafe=side)
                         self.keep_running()
                         self.rt.log(
                             f"前往 {dest.name} 途中疑似抵住墙角，已小步后退脱困并重新前进。"
                         )
-                        self.event(f"corner_retry target={dest.name} steady={steady}")
+                        self.event(
+                            f"corner_retry target={dest.name} steady={steady} strafe={side}"
+                        )
                         backouts += 1
                         steady = 0
                         previous_sample = None

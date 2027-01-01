@@ -15,7 +15,7 @@
       "fast_bite": true,
       "six_debug": false
     },
-    "timeout": 7200000,
+    "timeout": 86400000,
     "pre_delay": 0,
     "post_delay": 0
   },

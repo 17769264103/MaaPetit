@@ -105,7 +105,7 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
     };
     let label = match scene {
         FishingScene::Coast => names[0],
-        FishingScene::Pond => names[1],
+        FishingScene::Pond | FishingScene::SixPond => names[1],
         FishingScene::Bazaar => names[2],
     };
     (format!("{label}{suffix}"), body)

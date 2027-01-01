@@ -371,6 +371,17 @@
           }
         },
         {
+          "name": "direct_flick_cast",
+          "label": "$option.SixFishing_Strategy.case.direct_flick_cast.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "cast_strategy": "flick_cast"
+              }
+            }
+          }
+        },
+        {
           "name": "center_recheck",
           "label": "$option.SixFishing_Strategy.case.center_recheck.label",
           "pipeline_override": {

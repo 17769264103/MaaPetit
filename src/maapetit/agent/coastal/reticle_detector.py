@@ -23,6 +23,16 @@ if TYPE_CHECKING:
 
 _BOBBER_SCALES = (0.80, 0.88, 0.96, 1.0, 1.08, 1.16)
 _BOBBER_MATCH_THRESHOLD = 0.56
+# Daytime pond glare can clip both the white ring and the water to the top of
+# the V range, so the regular whiteness map loses contrast. These thresholds
+# belong exclusively to the opt-in pond fallback below; the regular/night path
+# keeps using the constants above unchanged.
+_DAYLIGHT_GLARE_MIN_V = 188.0
+_DAYLIGHT_GLARE_MAX_S = 118.0
+_DAYLIGHT_RING_CONTRAST = 16.0
+_DAYLIGHT_RING_MIN_VAL = 190.0
+_DAYLIGHT_RING_MEAN_CONTRAST = 12.0
+_DAYLIGHT_RING_MIN_COVERAGE = 0.30
 _ELLIPSE_THETAS = np.linspace(0.0, 2.0 * np.pi, 72, endpoint=False, dtype=np.float32)
 _ELLIPSE_COS = np.cos(_ELLIPSE_THETAS)
 _ELLIPSE_SIN = np.sin(_ELLIPSE_THETAS)
@@ -58,6 +68,23 @@ def _is_hotspring_pink_surface(
     )
 
 
+def _daylight_whiteness_highpass(bgr: Frame) -> Frame:
+    """Glare-tolerant white-outline map derived from the minimum BGR channel.
+
+    Over sunlit water B and G can be clipped near 255 while R/min(B,G,R) still
+    separates the near-white ring from the cyan water. Subtracting the local
+    Gaussian background keeps only thin outlines, like ``whiteness_highpass``.
+    """
+    mn = bgr.min(axis=2).astype(np.float32)
+    h, w = mn.shape[:2]
+    small = cv2.resize(
+        mn, (max(8, w // 2), max(8, h // 2)), interpolation=cv2.INTER_AREA
+    )
+    bg_small = cv2.GaussianBlur(small, (0, 0), sigmaX=2.5, sigmaY=2.5)
+    bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
+    return np.clip(mn - bg, 0.0, 255.0).astype(np.uint8)
+
+
 class CoastalVision:
     """Stateful template-backed detector for coastal cast reticles and coastline cues."""
 
@@ -72,6 +99,10 @@ class CoastalVision:
         # Six-pond opts in: fixed ponds at dusk/snow lighting can make the crop
         # classifier reject a template+ring-verified reticle as "none".
         self.six_pond_white_reticle_fallback = False
+        # Inland ponds opt in: daytime sun glare washes out the white ring.
+        # Gated by a bright/low-saturation local patch so night frames keep
+        # exactly the original detection path.
+        self.pond_daylight_reticle_fallback = False
         self._load_templates()
 
     def _load_gray(self, filename: str) -> Frame | None:
@@ -229,6 +260,153 @@ class CoastalVision:
                 inner_bright=ib,
             )
         return None
+
+    def _is_daylight_glare_patch(
+        self,
+        bgr: Frame,
+        cx: int,
+        cy: int,
+        scale: float,
+        vertical_scale: float,
+    ) -> bool:
+        h, w = bgr.shape[:2]
+        rx = max(40, int(round(96.0 * max(scale, 0.8))))
+        ry = max(32, int(round(72.0 * max(scale, 0.8) * vertical_scale)))
+        x0, x1 = max(0, cx - rx), min(w, cx + rx + 1)
+        y0, y1 = max(0, cy - ry), min(h, cy + ry + 1)
+        if x1 - x0 < 24 or y1 - y0 < 18:
+            return False
+        patch = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+        v = float(patch[:, :, 2].mean())
+        s = float(patch[:, :, 1].mean())
+        return v >= _DAYLIGHT_GLARE_MIN_V and s <= _DAYLIGHT_GLARE_MAX_S
+
+    def _match_bobber_daylight(self, bgr: Frame, hud: Frame) -> tuple[float, float, int, int] | None:
+        hp = _daylight_whiteness_highpass(bgr)
+        hp[hud > 0] = 0
+        h, w = hp.shape[:2]
+        if not self._bobber_templates_half or h < 120 or w < 120:
+            return self._match_bobber_in_crop(hp, 0, 0)
+        hp_half = cv2.resize(hp, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+        hh_img, hw_img = hp_half.shape[:2]
+        coarse_floor = _BOBBER_MATCH_THRESHOLD - 0.16
+        peaks: list[tuple[float, int, int]] = []
+        for idx_t, (_, _, tpl_h) in enumerate(self._bobber_templates_half):
+            if len(self._bobber_templates_half) >= 12 and (idx_t % 2 == 1):
+                continue
+            th, tw = tpl_h.shape[:2]
+            if hh_img < th or hw_img < tw:
+                continue
+            res_h = cv2.matchTemplate(hp_half, tpl_h, cv2.TM_CCOEFF_NORMED)
+            _, mv, _, ml = cv2.minMaxLoc(res_h)
+            if float(mv) >= coarse_floor:
+                peaks.append(
+                    (float(mv), (int(ml[0]) + tw // 2) * 2, (int(ml[1]) + th // 2) * 2)
+                )
+        if not peaks:
+            return None
+        peaks.sort(key=lambda item: item[0], reverse=True)
+        chosen: list[tuple[int, int]] = []
+        for _, px, py in peaks:
+            if all(abs(px - ox) > 28 or abs(py - oy) > 28 for ox, oy in chosen):
+                chosen.append((px, py))
+                if len(chosen) >= 4:
+                    break
+        best: tuple[float, float, int, int] | None = None
+        for px, py in chosen:
+            x0 = max(0, px - 52)
+            y0 = max(0, py - 52)
+            x1 = min(w, px + 52)
+            y1 = min(h, py + 52)
+            best = self._match_bobber_in_crop(
+                hp[y0:y1, x0:x1], x0, y0, best
+            )
+        return best
+
+    def _classify_daylight_bobber_ring(
+        self,
+        min_map: Frame,
+        score: float,
+        scale: float,
+        cx: int,
+        cy: int,
+        vertical_scale: float,
+    ) -> CastReticle | None:
+        h, w = min_map.shape[:2]
+        y_offset = int(round(8.0 * scale * vertical_scale))
+        ring_center_y = cy + y_offset
+        best_ring: dict[str, float | int] | None = None
+        rx_lo = max(36, int(round(48.0 * scale)))
+        rx_hi = min(92, int(round(72.0 * scale)))
+        dr_vec = np.array([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=np.float32)[:, None]
+        cos_row = _ELLIPSE_COS[None, :]
+        sin_row = _ELLIPSE_SIN[None, :]
+        for rx in range(rx_lo, rx_hi, 2):
+            x2 = np.clip(
+                np.round(cx + (rx + dr_vec) * cos_row).astype(np.intp), 0, w - 1
+            )
+            xi = np.clip(
+                np.round(cx + rx * 0.72 * _ELLIPSE_COS).astype(np.intp), 0, w - 1
+            )
+            for base_aspect in (0.48, 0.56, 0.64, 0.72, 0.80):
+                aspect = base_aspect * vertical_scale
+                ry = rx * aspect
+                y2 = np.clip(
+                    np.round(ring_center_y + (ry + dr_vec * aspect) * sin_row).astype(np.intp),
+                    0,
+                    h - 1,
+                )
+                vals = min_map[y2, x2].max(axis=0)
+                yi = np.clip(
+                    np.round(ring_center_y + ry * 0.72 * _ELLIPSE_SIN).astype(np.intp),
+                    0,
+                    h - 1,
+                )
+                contrast = vals - min_map[yi, xi]
+                mean_c = float(np.mean(contrast))
+                if best_ring is None or mean_c > best_ring["mean_c"]:
+                    on = (contrast >= _DAYLIGHT_RING_CONTRAST) & (
+                        vals >= _DAYLIGHT_RING_MIN_VAL
+                    )
+                    cov72 = float(np.mean(on))
+                    tr = int(np.sum(on != np.roll(on, 1)))
+                    best_ring = {"mean_c": mean_c, "cov72": cov72, "tr": tr}
+        if (
+            best_ring is None
+            or best_ring["cov72"] < _DAYLIGHT_RING_MIN_COVERAGE
+            or best_ring["mean_c"] < _DAYLIGHT_RING_MEAN_CONTRAST
+        ):
+            return None
+        cov = float(best_ring["cov72"])
+        tr = int(best_ring["tr"])
+        is_hit = (cov >= 0.58 and tr <= 10) or (cov >= 0.50 and tr <= 6)
+        self._last_bobber_scale = scale
+        return CastReticle(
+            state="hit" if is_hit else "miss",
+            cx=cx,
+            cy=ring_center_y,
+            score=score,
+            coverage=cov,
+            transitions=tr,
+            inner_bright=0,
+        )
+
+    def _detect_daylight_white_reticle(
+        self, bgr: Frame, hud: Frame, vertical_scale: float
+    ) -> CastReticle | None:
+        """Recover a washed-out white ring only on bright, low-saturation glare."""
+        if not self._bobber_templates:
+            return None
+        best = self._match_bobber_daylight(bgr, hud)
+        if best is None or best[0] < _BOBBER_MATCH_THRESHOLD:
+            return None
+        score, scale, cx, cy = best
+        if not self._is_daylight_glare_patch(bgr, cx, cy, scale, vertical_scale):
+            return None
+        min_map = bgr.min(axis=2).astype(np.float32)
+        return self._classify_daylight_bobber_ring(
+            min_map, score, scale, cx, cy, vertical_scale
+        )
 
     def _refine_white_reticle(
         self,
@@ -572,7 +750,12 @@ class CoastalVision:
                     return hit_ret
 
         # 2. Hollow red invalid cast indicator on dry land (rejects solid red lanterns/props).
-        return self._detect_red_reticle(bgr, hsv, hud, vertical_scale)
+        red = self._detect_red_reticle(bgr, hsv, hud, vertical_scale)
+        if red is not None:
+            return red
+        if getattr(self, "pond_daylight_reticle_fallback", False):
+            return self._detect_daylight_white_reticle(bgr, hud, vertical_scale)
+        return None
 
 
 def detect_runtime_reticle(

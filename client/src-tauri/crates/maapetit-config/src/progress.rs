@@ -5,16 +5,18 @@ use std::time::Duration;
 pub enum FishingScene {
     Coast,
     Pond,
+    SixPond,
     Bazaar,
 }
 
 impl FishingScene {
-    pub const ALL: [Self; 3] = [Self::Coast, Self::Pond, Self::Bazaar];
+    pub const ALL: [Self; 4] = [Self::Coast, Self::Pond, Self::SixPond, Self::Bazaar];
 
     pub const fn task_name(self) -> &'static str {
         match self {
             Self::Coast => "fishing_coastal",
             Self::Pond => "fishing_inland_lake",
+            Self::SixPond => "six_fishing",
             Self::Bazaar => "fishing_bazaar_bridge",
         }
     }
@@ -23,6 +25,7 @@ impl FishingScene {
         match self {
             Self::Coast => "MaaPetit_CoastalFishing",
             Self::Pond => "MaaPetit_InlandLakeFishing",
+            Self::SixPond => "MaaPetit_SixFishing",
             Self::Bazaar => "MaaPetit_BazaarBridgeFishing",
         }
     }
@@ -31,6 +34,8 @@ impl FishingScene {
         match self {
             Self::Coast => "coastal",
             Self::Pond => "inland_lake",
+            // Six-pond sessions are written to the existing inland pond ledger.
+            Self::SixPond => "inland_lake",
             Self::Bazaar => "bazaar_bridge",
         }
     }
@@ -79,6 +84,10 @@ fn options(task: &Value) -> Option<(ProgressKind, &Value, Option<&Value>)> {
         Fishing(Pond) => (
             "InlandLakeFishing_IntervalNotify",
             "InlandLakeFishing_IntervalMinutes",
+        ),
+        Fishing(SixPond) => (
+            "SixFishing_IntervalNotify",
+            "SixFishing_IntervalMinutes",
         ),
         Fishing(Bazaar) => (
             "BazaarFishing_IntervalNotify",

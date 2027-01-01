@@ -45,6 +45,7 @@ pub enum ReportOutcome {
     Rejected,
     Coastal,
     InlandLake,
+    SixPond,
     BazaarBridge,
     TreeChopping(u64, Option<maapetit_maa::TreeCount>),
 }
@@ -58,7 +59,7 @@ impl ReportOutcome {
             Self::Failed => "❌",
             Self::Stopped => "⏹️",
             Self::Rejected => "⚠️",
-            Self::Coastal | Self::InlandLake | Self::BazaarBridge => "🎣",
+            Self::Coastal | Self::InlandLake | Self::SixPond | Self::BazaarBridge => "🎣",
         }
     }
 }
@@ -201,6 +202,7 @@ impl RunReport {
             ReportOutcome::Rejected => text.get("启动未完成", "Start failed"),
             ReportOutcome::Coastal => text.get("海岸巡逻进度", "Coastal fishing progress"),
             ReportOutcome::InlandLake => text.get("鱼塘钓鱼进度", "Inland lake fishing progress"),
+            ReportOutcome::SixPond => text.get("双排六池钓鱼进度", "Six-pond fishing progress"),
             ReportOutcome::BazaarBridge => text.get(
                 "星空街市绕桥钓鱼进度",
                 "Galactic Bazaar Bridge fishing progress",
@@ -255,7 +257,10 @@ impl RunReport {
         let has_jobs = self.jobs(text, detailed, lines);
         let progress = matches!(
             self.outcome,
-            ReportOutcome::Coastal | ReportOutcome::InlandLake | ReportOutcome::BazaarBridge
+            ReportOutcome::Coastal
+                | ReportOutcome::InlandLake
+                | ReportOutcome::SixPond
+                | ReportOutcome::BazaarBridge
         );
         if include_fishing && !matches!(self.outcome, ReportOutcome::Rejected) {
             match fishing {

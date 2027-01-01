@@ -164,6 +164,7 @@ export default {
     invalid: 'Chu kỳ không hợp lệ. Hãy sửa trong tác vụ.',
     every: 'Mỗi {{minutes}} phút',
     inland_lake: 'Tự động câu cá ở ao',
+    six_ponds: 'Tự động câu cá sáu ao',
     coastal: 'Tuần tra bờ biển',
     bazaar_bridge: 'Tự động câu cá vòng cầu Chợ Ngân hà',
     tree_chopping: 'Tự động chặt cây',

@@ -129,6 +129,7 @@ export default {
     invalid: "잘못된 간격입니다. 작업을 수정하세요.",
     every: "{{minutes}}분마다",
     inland_lake: "연못 자동 낚시",
+    six_ponds: "6연못 자동 낚시",
     bazaar_bridge: "은하 바자르 다리 순찰 자동 낚시",
     coastal: "해안 순찰",
     specialHint: "해안 순찰 또는 연못 자동 낚시에서 빛나는 물고기를 잡으면 즉시 알립니다. 진행 간격 및 결과 통계와 독립적이며 스크린샷과 창 효과에는 영향이 없습니다.",
